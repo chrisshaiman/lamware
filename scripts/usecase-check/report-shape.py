@@ -51,7 +51,11 @@ def predicates(report: dict, report_dir: str) -> dict[str, bool]:
         "interpret.analysis": _nonempty(g("llm_interpretation", "analysis")),
         "screenshots.succeeded": g("screenshots", "analysis_success") is True,
         "visual.analysis": _nonempty(g("visual_analysis", "analysis")),
-        "summary.executive": _nonempty(g("executive_summary", "executive_summary")),
+        # A parsed, whole summary: the raw-text fallback filled this field from a
+        # truncated reply and passed (#908).
+        "summary.executive": (_nonempty(g("executive_summary", "executive_summary"))
+                              and not g("executive_summary", "parse_note")
+                              and not g("executive_summary", "error")),
         "iocs.extracted": _nonempty(r.get("extracted_iocs")),
         "mitre.mapped": _nonempty(r.get("mitre_mapping")),
     }

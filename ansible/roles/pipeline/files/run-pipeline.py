@@ -238,6 +238,11 @@ def llm_failures(report: dict) -> list[str]:
         analysis = section.get("analysis")
         if section.get("error") or (isinstance(analysis, dict) and analysis.get("error")):
             failed.append(key)
+        elif key == "executive_summary" and section.get("enabled") is not False \
+                and not str(section.get("executive_summary") or "").strip():
+            # No summary text, error or not: a reply cut off before the field, or one
+            # that never parsed, used to pass as a summary with nothing in it (#908).
+            failed.append(key)
     if report.get("plain_english_error"):
         failed.append("plain_english")
     return failed

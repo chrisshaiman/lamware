@@ -37,6 +37,8 @@ class InterpretConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str          # the run's one agent model, first turn to last (ADR-038)
     max_output_tokens: int
+    # The executive summary's own cap; it bounds thinking too (#908).
+    summary_max_output_tokens: int = 16384
     max_tool_calls: int
     max_imports: int
     max_strings: int
