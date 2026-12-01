@@ -175,16 +175,18 @@
     - tcpdump
     - ip_netns
 
-# cape2.sh writes /etc/sudoers.d/cape as 0600. sudo accepts that, but `visudo -c`
-# reports it as an error, which would make the validation below fail on a file
-# this change does not touch. 0440 is the standard mode; owner and group stay
-# root, so who can read it does not change.
-- name: Give CAPE's remaining sudoers file the standard mode
+# cape2.sh also writes /etc/sudoers.d/cape: `systemctl restart` of nine services
+# (cape-rooter, cape-processor, cape, cape-web, cape-dist, cape-fstab, guacd,
+# guac-web, suricata) as ANY user, and `ufw status`. Nothing in CAPE's runtime
+# calls them (its own `ufw status` runs without sudo; the `sudo systemctl` text is
+# in log messages, guest-side analyzer code and manual scripts under extra/), and
+# from 2026-09-01 to 11-30 cape's sudo log shows only the two helpers below. It let
+# a compromised cape bounce Suricata on demand. Removed; the assert below keeps
+# cape's sudo to exactly the helpers, so an upgrade that rewrites it fails the deploy.
+- name: Remove the sudoers file CAPE's installer wrote
   ansible.builtin.file:
     path: /etc/sudoers.d/cape
-    mode: "0440"
-    owner: root
-    group: root
+    state: absent
 
 # These read the state AFTER the changes above, so they only mean something on a
 # real run; in --check nothing above was applied.
@@ -199,11 +201,22 @@
   changed_when: false
   when: not ansible_check_mode
 
-- name: Refuse if a capture or netns rule other than the helper is granted
+- name: Refuse unless cape's sudo is exactly the two helpers
   ansible.builtin.assert:
     that:
       - "'tcpdump' not in cape_sudo_list.stdout"
       - "'netns' not in cape_sudo_list.stdout"
       - "cape_capture_helper in cape_sudo_list.stdout"
-    fail_msg: "{{ cape_user }}'s sudo rights are not what ADR-029 expects:\n{{ cape_sudo_list.stdout }}"
+      # An allowlist of commands, not a list of names to look for: everything
+      # after each NOPASSWD: must be one of these.
+      - "(cape_sudo_cmds | difference(cape_sudo_allowed)) | length == 0"
+    fail_msg: "{{ cape_user }}'s sudo rights are not exactly the helpers (ADR-027, ADR-029):\n{{ cape_sudo_list.stdout }}"
+  vars:
+    cape_sudo_cmds: >-
+      {{ cape_sudo_list.stdout_lines | select('search', 'NOPASSWD: ')
+         | map('regex_replace', '^.*NOPASSWD: ', '') | join(', ') | split(', ') }}
+    cape_sudo_allowed:
+      - "{{ cape_capture_helper }}"
+      - "{{ cape_vm_helper }} revert *"
+      - "{{ cape_vm_helper }} dump *"
   when: not ansible_check_mode

@@ -304,7 +304,7 @@ def test_capabilities_group_and_reapply_hook_are_removed():
 def test_both_old_root_paths_are_removed_and_the_helper_is_the_only_grant():
     rm = _task("Remove the sudo rules that made cape root-equivalent")
     assert set(rm["loop"]) == {"tcpdump", "ip_netns"}
-    that = _task("Refuse if a capture or netns rule other than the helper is granted")["ansible.builtin.assert"]["that"]
+    that = _task("Refuse unless cape's sudo is exactly the two helpers")["ansible.builtin.assert"]["that"]
     assert "'tcpdump' not in cape_sudo_list.stdout" in that
     assert "cape_capture_helper in cape_sudo_list.stdout" in that
 
@@ -343,14 +343,55 @@ def test_sudoers_is_validated_after_every_sudoers_change():
     n = _names()
     v = n.index("Validate sudoers after the removal")
     assert n.index("Remove the sudo rules that made cape root-equivalent") < v
-    assert n.index("Give CAPE's remaining sudoers file the standard mode") < v
+    assert n.index("Remove the sudoers file CAPE's installer wrote") < v
+    assert n.index("Read what cape may still run through sudo") > v
+
+
+def test_the_installers_sudoers_file_is_removed():
+    t = _task("Remove the sudoers file CAPE's installer wrote")["ansible.builtin.file"]
+    assert t == {"path": "/etc/sudoers.d/cape", "state": "absent"}
+
+
+# `sudo -l -U cape` on the host, 2026-11-30 (before) -- and what it must become.
+_SUDO_BEFORE = """User cape may run the following commands on sandbox:
+    (ALL) NOPASSWD: /usr/bin/systemctl restart cape-rooter, /usr/bin/systemctl restart suricata, /usr/sbin/ufw status
+    (root) NOPASSWD: /usr/local/sbin/lamware-capture
+    (root) NOPASSWD: /usr/local/sbin/lamware-vm revert *, /usr/local/sbin/lamware-vm dump *"""
+_SUDO_AFTER = "\n".join(line for line in _SUDO_BEFORE.splitlines() if "(ALL)" not in line)
+
+
+def _allowlist_holds(stdout: str) -> bool:
+    """Evaluate the role's own assert expression with the filters Ansible gives it."""
+    import re as _re
+    task = _task("Refuse unless cape's sudo is exactly the two helpers")
+    env = jinja2.Environment()  # noqa: S701 - not HTML
+    env.filters["regex_replace"] = lambda v, a, b: _re.sub(a, b, v)
+    env.filters["split"] = lambda v, sep: v.split(sep)
+    env.filters["difference"] = lambda a, b: [x for x in a if x not in b]
+    env.tests["search"] = lambda v, pat: _re.search(pat, v) is not None
+    ctx = {"cape_capture_helper": DEFAULTS["cape_capture_helper"], "cape_vm_helper": DEFAULTS["cape_vm_helper"]}
+    allowed = [env.from_string(x).render(**ctx) for x in task["vars"]["cape_sudo_allowed"]]
+    lines = stdout.splitlines()
+    cmds_src = task["vars"]["cape_sudo_cmds"].strip()
+    cmds = env.from_string(cmds_src.replace("{{", "{{ (").replace("}}", ") | tojson }}")).render(
+        cape_sudo_list={"stdout_lines": lines})
+    import json as _json
+    cmds = _json.loads(cmds)
+    expr = [x for x in task["ansible.builtin.assert"]["that"] if "difference" in x][0]
+    return env.from_string("{{ " + expr + " }}").render(cape_sudo_cmds=cmds, cape_sudo_allowed=allowed) == "True"
+
+
+def test_the_allowlist_refuses_the_installers_rules_and_passes_the_helpers():
+    assert not _allowlist_holds(_SUDO_BEFORE)
+    assert _allowlist_holds(_SUDO_AFTER)
+    assert not _allowlist_holds(_SUDO_AFTER + "\n    (root) NOPASSWD: /bin/bash")
 
 
 # --- check 23 -----------------------------------------------------------------------
 
 def test_check_23_has_a_control_and_probes_every_service_user():
     smoke = (ROOT / "ansible/roles/security-test/templates/security-smoke-test.sh.j2").read_text()
-    block = smoke[smoke.index('echo "[23/29]'):smoke.index("# Summary + ntfy alert on failure")]
+    block = smoke[smoke.index('echo "[23/30]'):smoke.index("# Summary + ntfy alert on failure")]
     assert 'timeout 3 /usr/bin/tcpdump -i lo -n -c 1 -w - >/dev/null 2>&1; CAP_CTRL=$?' in block
     assert 'fail "capture probe is blind' in block
     for u in ("pipeline", "lamware-api", "auto-feeder", "lamware-notify", "lamware-web-build"):
@@ -358,3 +399,56 @@ def test_check_23_has_a_control_and_probes_every_service_user():
     assert '[ "$CAP_LO" != 2 ]' in block
     assert 'ps --ppid "$s" -o pid=' in block and '[ "$CAP_STOP" != stopped ]' in block
     assert 'setpriv --reuid="$CAP_USER" --regid="$CAP_GROUP" --init-groups' in block
+
+
+# --- security check 30 against a fake host -----------------------------------------
+
+_HELPERS = ("/usr/local/sbin/lamware-capture", "/usr/local/sbin/lamware-vm revert *",
+            "/usr/local/sbin/lamware-vm dump *")
+
+
+def _run30(tmp, *, listed=_HELPERS, allowed=("lamware-capture", "lamware-vm revert"),
+           sudoers_file=False):
+    smoke = (ROOT / "ansible/roles/security-test/templates/security-smoke-test.sh.j2").read_text()
+    env = jinja2.Environment()  # noqa: S701 - shell
+    env.filters["bool"] = bool
+    out = env.from_string(smoke).render()
+    body = out[out.index('echo "[30/30]'):out.index("# Summary + ntfy alert on failure")]
+    b = tmp / "bin"
+    b.mkdir()
+    marker = tmp / "sudoers.d-cape"
+    if sudoers_file:
+        marker.write_text("x")
+    listing = "\\n".join(f"    (root) NOPASSWD: {c}" for c in listed)
+    pats = "|".join(f'*"{a}"*' for a in allowed) or "__none__"
+    stubs = {
+        "runuser": "#!/bin/bash\nshift 3\nexec \"$@\"\n",
+        "sudo": ("#!/bin/bash\n"
+                 f'if [ "$1" = -l ] && [ "$2" = -U ]; then printf "User cape may run:\\n{listing}\\n"; exit 0; fi\n'
+                 'shift 2; c="$*"\n'
+                 f'case "$c" in {pats}) exit 0 ;; esac\nexit 1\n'),
+    }
+    for n, t in stubs.items():
+        (b / n).write_text(t)
+        (b / n).chmod(0o755)
+    body = body.replace("/etc/sudoers.d/cape", str(marker))
+    script = 'pass() { echo "PASS: $1"; }\nfail() { echo "FAIL: $1"; }\n' + body
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
+                          env={"PATH": f"{b}:/usr/bin:/bin"}).stdout
+
+
+def test_check30_passes_on_the_intended_host(tmp_path):
+    assert "PASS: cape: sudo refuses systemctl/ufw" in _run30(tmp_path)
+
+
+@pytest.mark.parametrize("kw, want", [
+    ({"allowed": ("lamware-capture", "lamware-vm revert", "systemctl restart suricata")},
+     "allowed:'/usr/bin/systemctl restart suricata'"),                          # the installer's rule
+    ({"allowed": ()}, "refused:'/usr/local/sbin/lamware-vm revert'(control)"),   # blind probe
+    ({"listed": _HELPERS + ("/usr/bin/systemctl restart guacd",)}, "listed:'/usr/bin/systemctl restart guacd'"),
+    ({"listed": _HELPERS + ("/bin/bash",)}, "listed:'/bin/bash'"),
+    ({"sudoers_file": True}, "sudoers.d-cape-exists"),                         # the path, swapped in
+])
+def test_check30_fails_each_way_it_should(tmp_path, kw, want):
+    out = _run30(tmp_path, **kw)
+    assert "FAIL" in out and want in out, out
