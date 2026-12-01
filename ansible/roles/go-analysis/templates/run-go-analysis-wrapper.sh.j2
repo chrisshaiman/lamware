@@ -29,9 +29,16 @@ mkdir -p "$OUTPUT_DIR"
 
 # Copy sample to temp dir with world-readable permissions
 # so the container's nobody user (65534) can access it
-WORK_DIR="$(mktemp -d)"
-trap 'rm -rf "$WORK_DIR"' EXIT
-chmod 755 "$WORK_DIR"
+# The container (65534 in the pipeline's rootless userns) reads the sample via
+# "other", so the directory it mounts is 0755 and the file 0644. That directory now
+# sits inside mktemp's private 0700 JOB_DIR, as in run-triage: no other local user
+# can reach it. It used to BE the mktemp dir, chmod'ed 755, and under
+# pipeline-spool.service (no TMPDIR) mktemp lands in the shared /tmp, so the live
+# sample was readable by any local account while the stage ran.
+JOB_DIR="$(mktemp -d)"
+trap 'rm -rf "$JOB_DIR"' EXIT
+WORK_DIR="$JOB_DIR/in"
+mkdir -m 0755 "$WORK_DIR"
 cp "$BINARY_PATH" "$WORK_DIR/$BINARY_NAME"
 chmod 644 "$WORK_DIR/$BINARY_NAME"
 

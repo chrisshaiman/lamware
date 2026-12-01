@@ -28,10 +28,18 @@ mkdir -p "$OUTPUT_DIR"
 
 # Copy screenshots to a temp dir so the container can run as nobody
 # without needing access to CAPE-owned files.
-TEMP_SHOTS="$(mktemp -d)"
+# The container (65534 in the pipeline's rootless userns) reads the screenshots via
+# "other", so the directory it mounts is a+rX. That directory now sits inside
+# mktemp's private 0700 JOB_DIR, as in run-triage: no other local user can reach
+# it. It used to BE the mktemp dir, made a+rX, and under pipeline-spool.service
+# (no TMPDIR) mktemp lands in the shared /tmp, so the detonation's screenshots
+# were readable by any local account while the stage ran.
+JOB_DIR="$(mktemp -d)"
+trap 'rm -rf "$JOB_DIR"' EXIT
+TEMP_SHOTS="$JOB_DIR/shots"
+mkdir -m 0755 "$TEMP_SHOTS"
 cp "$SHOTS_DIR"/*.png "$TEMP_SHOTS/" 2>/dev/null || true
 chmod -R a+rX "$TEMP_SHOTS"
-trap 'rm -rf "$TEMP_SHOTS"' EXIT
 
 {{ image_store_lib_dir | default('/usr/local/lib/lamware') }}/lamware-podman run --rm \
     --network=none \
