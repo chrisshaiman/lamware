@@ -440,6 +440,10 @@ cape_patterns=(
     '/usr/bin/crun *'
     'pause'
     '*/tcpdump*'
+    # CAPE's sniffer since ADR-029: the root helper, capturing on virbr-det into
+    # the task's own analysis directory, then running as cape (-Z). Pinned to
+    # virbr-det: a capture on any other interface still alerts (#903).
+    '/usr/bin/python3 -I {{ cape_capture_helper | default('/usr/local/sbin/lamware-capture') }} -U -q -s 0 -i virbr-det -n -Z cape -w /opt/CAPEv2/storage/analyses/[0-9]*/dump.pcap *'
     '*/qemu-system*'
     # Systemd user session.
     # Trailing glob is load-bearing: after a `systemctl daemon-reexec` (or a
@@ -454,6 +458,8 @@ cape_patterns=(
     '/usr/bin/xdg-dbus-prox*'
     '/usr/lib/dconf/dconf-service'
     '/usr/libexec/gvfsd*'
+    # Cron: CAPE's retention cleaner (cape role, cape's crontab, 04:30) (#903)
+    '*/capev2-*/bin/python utils/cleaners.py --delete-older-than *'
     # Cron: cape-memory-dump-cleanup + cape-storage-maintenance
     'find /opt/CAPEv2/storage*'
     'chgrp *lamware /opt/CAPEv2/storage*'
@@ -509,6 +515,21 @@ pipeline_patterns=(
     # Every pipeline podman call goes through this wrapper (ADR-025 phase 3);
     # it is root-owned, so the pinned path cannot be substituted.
     '/bin/bash {{ image_store_lib_dir | default('/usr/local/lib/lamware') }}/lamware-podman *'
+    # Routine shapes that alerted on every detonation or intake (#903), each
+    # pinned to the wrapper or unit that produces it:
+    # - Volatility's container under its timeout (run-volatility-wrapper);
+    'timeout --kill-after=60 {{ volatility_container_timeout | default('1800') }} {{ image_store_lib_dir | default('/usr/local/lib/lamware') }}/lamware-podman run *'
+    # - the wrappers' ownership fix-ups and cleanup of their own job directory
+    #   in the pipeline's per-user TMPDIR (ghidra, pcap, pdf, triage, volatility);
+    'podman unshare chown * /tmp/user/[0-9]*/tmp.*'
+    'podman unshare rm -rf /tmp/user/[0-9]*/tmp.*'
+    # - run-ghidra and run-dotnet-tools re-executing inside the user session;
+    'systemd-run --user --pipe --quiet --wait --collect --setenv=LAMWARE_IN_USER_SESSION=1 -- /opt/ghidra/run-ghidra *'
+    'systemd-run --user --pipe --quiet --wait --collect --setenv=LAMWARE_IN_USER_SESSION=1 -- {{ pipeline_install_dir | default('/opt/pipeline') }}/run-dotnet-tools *'
+    # - an intake batch (scripts/lib/intake_run.sh) and `make detonate`'s unit.
+    'timeout 5400 /usr/local/bin/run-pipeline /opt/pipeline/intake/*'
+    '/bin/bash -c /opt/pipeline/venv/bin/python -m lamware_detonate run --sample *'
+    '/opt/pipeline/venv/bin/python -m lamware_detonate run --sample *'
     '/usr/bin/conmon *'
     'catatonit*'
     '/usr/bin/catatonit*'

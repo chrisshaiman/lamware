@@ -147,3 +147,80 @@ def test_the_dead_spelling_is_now_covered_too():
         pats = _patterns(array)
         assert _matches("/usr/bin/conmon --api-version 1 -c abc", pats), array
         assert _matches("/usr/bin/fuse-overlayfs -o lowerdir=/home/pipeline/x", pats), array
+
+
+# --- #903: routine shapes that alerted on every detonation or intake ----------------
+# The patterns carry Jinja defaults (paths, the Volatility timeout), so these tests
+# match against the RENDERED template, as the host sees it.
+
+def _rendered(array_name: str) -> list[str]:
+    jinja2 = pytest.importorskip("jinja2")
+    src = jinja2.Environment().from_string(MONITOR).render()  # noqa: S701 - shell, not HTML
+    m = re.search(rf"^{array_name}=\((.*?)^\)", src, re.S | re.M)
+    assert m, array_name
+    body = "\n".join(ln for ln in m.group(1).splitlines() if not ln.strip().startswith("#"))
+    return re.findall(r"'([^']*)'", body)
+
+
+# From /opt/network-monitor/network-monitor.log, 2026-11-15..11-30 (IPs and the
+# task-specific hashes shortened; the prefixes the patterns anchor on are intact).
+CAPE_903 = [
+    "/usr/bin/python3 -I /usr/local/sbin/lamware-capture -U -q -s 0 -i virbr-det -n -Z cape "
+    "-w /opt/CAPEv2/storage/analyses/1339/dump.pcap host 192.168.122.101 and not ( dst host "
+    "192.168.122.1 and dst port 8000 ) and ( not arp )",
+    "/home/cape/.cache/pypoetry/virtualenvs/capev2-t2x27zRb-py3.12/bin/python utils/cleaners.py "
+    "--delete-older-than 60d --delete-mongo",
+]
+PIPELINE_903 = [
+    "timeout --kill-after=60 1800 /usr/local/lib/lamware/lamware-podman run --rm --network=none "
+    "--group-add keep-groups --read-only --user 65534:65534 -e HOME=/tmp --cap-drop=ALL",
+    "podman unshare chown -R 0:0 /tmp/user/997/tmp.cNbulgVBNd/out",
+    "podman unshare chown 100999:100999 /tmp/user/997/tmp.cNbulgVBNd/out",
+    "podman unshare rm -rf /tmp/user/997/tmp.cNbulgVBNd",
+    "systemd-run --user --pipe --quiet --wait --collect --setenv=LAMWARE_IN_USER_SESSION=1 -- "
+    "/opt/ghidra/run-ghidra --tool /opt/pipeline/reports/abc/shellcode_0_unknown_def/project abc list_functions",
+    "systemd-run --user --pipe --quiet --wait --collect --setenv=LAMWARE_IN_USER_SESSION=1 -- "
+    "/opt/pipeline/run-dotnet-tools /opt/pipeline/reports/abc/sample.exe",
+    "timeout 5400 /usr/local/bin/run-pipeline /opt/pipeline/intake/coverage-2026-11/dl/abc/abc.exe "
+    "--filename abc.exe --bazaar-family XWorm --llm-profile stub",
+    "/bin/bash -c /opt/pipeline/venv/bin/python -m lamware_detonate run --sample "
+    "\"/opt/pipeline/post-rebuild-samples/quasarrat_1f2b2263/quasarrat.exe\" --runs 1 --machine clean "
+    "--package exe > /opt/pipeline/detonate-logs/lamware-detonate.log 2>&1",
+    # ...and the unit's python child (missed in the first version; the host replay found it)
+    "/opt/pipeline/venv/bin/python -m lamware_detonate run --sample "
+    "/opt/pipeline/post-rebuild-samples/quasarrat_1f2b2263/quasarrat.exe --runs 3 --machine clean --package exe",
+]
+
+
+@pytest.mark.parametrize("cmdline", CAPE_903)
+def test_routine_cape_processes_are_allowlisted(cmdline):
+    assert _matches(cmdline, _rendered("cape_patterns")), cmdline
+
+
+@pytest.mark.parametrize("cmdline", PIPELINE_903)
+def test_routine_pipeline_processes_are_allowlisted(cmdline):
+    assert _matches(cmdline, _rendered("pipeline_patterns")), cmdline
+
+
+STILL_ALERT = [
+    ("cape_patterns", "/usr/bin/python3 -I /usr/local/sbin/lamware-capture -U -q -s 0 -i lo -n -Z cape "
+                      "-w /opt/CAPEv2/storage/analyses/0/dump.pcap not arp"),            # capture on lo
+    ("cape_patterns", "/usr/bin/python3 -I /usr/local/sbin/lamware-capture -U -q -s 0 -i virbr-det -n -Z cape "
+                      "-w /tmp/x.pcap host 1"),                                           # outside storage
+    ("cape_patterns", "/tmp/capev2-x/bin/python utils/evil.py"),
+    ("pipeline_patterns", "timeout 60 /usr/bin/curl http://evil.example"),
+    ("pipeline_patterns", "timeout --kill-after=60 1800 /tmp/lamware-podman run x"),
+    ("pipeline_patterns", "systemd-run --user --pipe --quiet --wait --collect "
+                          "--setenv=LAMWARE_IN_USER_SESSION=1 -- /tmp/evil"),
+    ("pipeline_patterns", "podman unshare chown 0:0 /etc/shadow"),
+    ("pipeline_patterns", "podman unshare rm -rf /opt/pipeline/reports"),
+    ("pipeline_patterns", "timeout 5400 /usr/local/bin/run-pipeline /etc/passwd"),
+    # the security test's own egress probes: an attacker's would look the same
+    ("pipeline_patterns", "bash -c echo > /dev/tcp/1.1.1.1/443"),
+]
+
+
+@pytest.mark.parametrize("array, cmdline", STILL_ALERT)
+def test_the_new_entries_do_not_cover_neighbouring_shapes(array, cmdline):
+    hit = _matches(cmdline, _rendered(array))
+    assert hit is None, f"{array} allows {cmdline!r} via {hit!r}"
