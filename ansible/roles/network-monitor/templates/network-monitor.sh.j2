@@ -529,6 +529,7 @@ pipeline_patterns=(
     # - an intake batch (scripts/lib/intake_run.sh) and `make detonate`'s unit.
     'timeout 5400 /usr/local/bin/run-pipeline /opt/pipeline/intake/*'
     '/bin/bash -c /opt/pipeline/venv/bin/python -m lamware_detonate run --sample *'
+    '/opt/pipeline/venv/bin/python -m lamware_detonate run --sample *'
     '/usr/bin/conmon *'
     'catatonit*'
     '/usr/bin/catatonit*'

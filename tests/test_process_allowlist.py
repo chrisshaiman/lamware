@@ -186,6 +186,9 @@ PIPELINE_903 = [
     "/bin/bash -c /opt/pipeline/venv/bin/python -m lamware_detonate run --sample "
     "\"/opt/pipeline/post-rebuild-samples/quasarrat_1f2b2263/quasarrat.exe\" --runs 1 --machine clean "
     "--package exe > /opt/pipeline/detonate-logs/lamware-detonate.log 2>&1",
+    # ...and the unit's python child (missed in the first version; the host replay found it)
+    "/opt/pipeline/venv/bin/python -m lamware_detonate run --sample "
+    "/opt/pipeline/post-rebuild-samples/quasarrat_1f2b2263/quasarrat.exe --runs 3 --machine clean --package exe",
 ]
 
 
