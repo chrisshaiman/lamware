@@ -85,3 +85,21 @@ def test_run_pipeline_records_and_alerts_before_writing_the_report():
               if isinstance(n, ast.FunctionDef) and n.name == "run_pipeline")
     calls = {getattr(n.func, "id", ""): n.lineno for n in ast.walk(fn) if isinstance(n, ast.Call)}
     assert calls["llm_failures"] < calls["write_report"] and "alert_llm_failures" in calls
+
+
+# --- #908: a summary with no text is a failed stage, error key or not ----------------
+
+@pytest.mark.parametrize("summary", [
+    # report f637dccc889c (2026-12-01): cut off at 4096 tokens, nothing recovered
+    {"parse_note": "Failed to parse structured JSON from model response; raw text preserved in narrative.",
+     "narrative": "", "risk_assessment": "medium", "usage": {"output_tokens": 4096}},
+    {"executive_summary": "   "},
+    {"key_findings": ["x"]},
+])
+def test_a_summary_without_executive_text_is_a_failure(rp, summary):
+    assert rp.llm_failures({"executive_summary": summary}) == ["executive_summary"]
+
+
+def test_a_disabled_summary_is_not_a_failure(rp):
+    report = {"executive_summary": {"enabled": False, "reason": "disabled_by_config"}}
+    assert rp.llm_failures(report) == []

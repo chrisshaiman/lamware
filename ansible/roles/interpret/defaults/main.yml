@@ -100,6 +100,9 @@ interpret_analyst_escalation_model: "claude-opus-4-6"
 
 # Token budgets
 interpret_max_output_tokens: 4096
+# The executive summary's own cap: it also bounds thinking, and at 4096 every Haiku
+# summary was cut off (#908; uncapped, one used 10,159 tokens).
+interpret_summary_max_output_tokens: 16384
 interpret_context_compression_tokens: 30000
 
 # Agentic loop limits

@@ -56,6 +56,12 @@ def test_a_healthy_report_holds_every_stage_predicate(report_dir):
     (lambda r: r["cape"].update(status="failed"), "cape.reported"),
     (lambda r: r.pop("llm_interpretation"), "interpret.analysis"),
     (lambda r: r["pcap_analysis"].update(pcap_size=0), "pcap.has_pcap"),
+    # #908: a summary the raw-text fallback recovered from a truncated reply
+    (lambda r: r["executive_summary"].update(
+        parse_note="Failed to parse structured JSON from model response; raw text preserved in narrative."),
+     "summary.executive"),
+    (lambda r: r["executive_summary"].update(error="summary cut off at max_tokens (4096 output tokens of 4096)"),
+     "summary.executive"),
 ])
 def test_a_stage_that_comes_back_empty_is_a_regression(report_dir, break_it, lost):
     base = NS["predicates"](_healthy(), str(report_dir))
