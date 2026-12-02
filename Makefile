@@ -219,6 +219,16 @@ GUEST_PROFILE_VARS = \
 	-var guest_mac="$(GUEST_MAC)" \
 	-var guest_cpu_model="$(GUEST_CPU_MODEL)"
 
+.PHONY: preflight hooks
+# The checks CI runs, in parallel, before a push (~2 min). See scripts/preflight.sh.
+preflight:
+	@scripts/preflight.sh
+
+# Installs the pre-push hook that runs preflight (docs-only pushes skip it).
+hooks:
+	@ln -sf ../../scripts/git-hooks/pre-push .git/hooks/pre-push
+	@echo "pre-push hook installed -> scripts/git-hooks/pre-push"
+
 .PHONY: guest-profile-check
 guest-profile-check:
 	@[ -n "$(GUEST_SERIAL)" ] || (echo "ERROR: no smbios_serial for guest '$(GUEST)' in $(ANSIBLE_DIR)/vars/main.yml" && exit 1)
