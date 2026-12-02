@@ -86,8 +86,10 @@ def score(report: dict) -> tuple[str, str]:
     # API trace. Trace completeness is a measurement concern.
 
     gh = report.get("ghidra") or {}
-    li = report.get("llm_interpretation") or {}
-    an = li.get("analysis") or {}
+    li = report.get("llm_interpretation")
+    li = li if isinstance(li, dict) else {}
+    an = li.get("analysis")
+    an = an if isinstance(an, dict) else {}   # a malformed report must not crash the gate
 
     # Did interpret have anything to work on? Ghidra failing or not triggering is
     # a property of the SAMPLE, not a pipeline fault — unclassified_25d18a2b is a

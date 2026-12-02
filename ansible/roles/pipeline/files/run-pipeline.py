@@ -42,6 +42,7 @@ from lamware_pipeline.correlation import (
     determine_family,
 )
 from lamware_pipeline.llm_cost import litellm_spend_fetcher, resolve_run_cost
+from lamware_pipeline.llm_result import llm_stage_error
 from lamware_pipeline.report_depth import bound_report_depth
 from lamware_pipeline.report_depth import describe as describe_depth_cut
 from lamware_shared import safe_write
@@ -235,8 +236,7 @@ def llm_failures(report: dict) -> list[str]:
         section = report.get(key)
         if not isinstance(section, dict):
             continue
-        analysis = section.get("analysis")
-        if section.get("error") or (isinstance(analysis, dict) and analysis.get("error")):
+        if llm_stage_error(section):
             failed.append(key)
         elif key == "executive_summary" and section.get("enabled") is not False \
                 and not str(section.get("executive_summary") or "").strip():
