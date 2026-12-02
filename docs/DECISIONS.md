@@ -1440,6 +1440,23 @@ configuration, mounts or AIDE rules. No data moves.
 
 ---
 
+### Amendment (2026-12-02): the API is held to the same rule
+
+ADR-025 made the pipeline's code root's. The API was left as it was: `/opt/lamware-api` was `lamware-api`-owned and listed in the unit's `ReadWritePaths`, the venv was the service's, and every deploy ran `pip install fastapi uvicorn[standard] …` **unpinned, as the service user**. A single write as `lamware-api` would persist into every later start, and PyPI decided what the API ran.
+
+- **Root owns the code and the venv**, with group `lamware-api` read-only. The unit no longer lists the install directory in `ReadWritePaths`; the API writes only its data paths (the spool, control, the feeder state).
+- **The venv is built like the pipeline's (#815):**
+  - a hashed lock (`roles/api/files/venv-requirements.lock`), pinned to what the host ran on 2026-12-02, so the move changes who builds it, not what it contains;
+  - a wheelhouse root downloads with `--require-hashes`, then an offline install as root;
+  - `lamware-shared` comes from the pipeline's root-owned staging copy, so the API-owned build copy is gone.
+- **The env file** (`lamware-api.env`, the API's secrets) is `root:root 0600`. systemd reads it for `EnvironmentFile`; the app takes its settings from the environment and never opens the file.
+- **Bytecode** is precompiled by root at deploy time, since the service can no longer write `__pycache__`.
+- **Security-test check 31:**
+  - nothing under the install directory is writable by `lamware-api`, its unit doesn't list it, and the env file is root's;
+  - the control is that `lamware-api` can still write the spool.
+
+**Rollback:** revert and redeploy `api`. The old tasks chown the directory back to the service and rebuild its venv unpinned. Before deploying, the current venv's `pip freeze` was recorded (the lock is that list), so the same versions can be reinstalled by hand if a revert is ever needed without the old tasks.
+
 ## ADR-026: CVP frontier models are reached through Claude Platform on AWS, with SigV4 from IAM Roles Anywhere; no static key
 
 **Status:** Superseded by ADR-034 (2026-11-20): retired, its arms moved to ADR-033's eval route. Accepted 2026-11-18 (owner); proposed 2026-11-09.

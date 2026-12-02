@@ -63,11 +63,15 @@
     group: lamware-feeder   # ADR-031 phase 2: the API and the feeder, nobody else
     mode: "2770"
 
-- name: Create lamware-api install directory
+# The API's code and venv are root's; the service reads them through its group
+# (ADR-025, as the pipeline's are). It used to own both, list its own code dir in
+# ReadWritePaths, and pip-install an unpinned list as itself on every deploy: a
+# write as lamware-api persisted into every later start, and PyPI chose its code.
+- name: Create lamware-api install directory (root's; the service reads it)
   ansible.builtin.file:
     path: "{{ api_install_dir }}"
     state: directory
-    owner: "{{ api_user }}"
+    owner: root
     group: "{{ api_user }}"
     mode: "0750"
 
@@ -117,7 +121,7 @@
         dest: "{{ api_install_dir }}/"
         remote_src: true
         extra_opts: ["--strip-components=1"]
-        owner: "{{ api_user }}"
+        owner: root
         group: "{{ api_user }}"
       notify: Restart lamware-api
 
@@ -136,66 +140,122 @@
       become: false
       when: api_src_local_tmp.path is defined
 
-- name: Remove broken venv if pip is missing
+# Earlier deploys left these service-owned: take the code back (and anything the
+# service wrote under it, such as __pycache__), and drop what only an api-owned
+# build needed. `tests` is a stray cape-owned directory from an early checkout.
+- name: Give the api code back to root, group-readable
   ansible.builtin.file:
-    path: "{{ api_install_dir }}/venv"
-    state: absent
-  when: not (api_install_dir + '/venv/bin/pip') is file
+    path: "{{ api_install_dir }}/{{ item }}"
+    owner: root
+    group: "{{ api_user }}"
+    mode: "u=rwX,g=rX,o="
+    recurse: true
+    follow: false   # never chown/chmod through a link planted in the tree
+  loop: [app, alembic]
 
-- name: Create Python venv for lamware-api
+- name: Give the api's top-level files back to root
+  ansible.builtin.file:
+    path: "{{ api_install_dir }}/{{ item }}"
+    owner: root
+    group: "{{ api_user }}"
+    mode: "0640"
+    follow: false
+  loop: [alembic.ini, pyproject.toml]
+  failed_when: false   # absent on a fresh host until the archive lands
+
+- name: Remove what only a service-owned build needed
+  ansible.builtin.file:
+    path: "{{ api_install_dir }}/{{ item }}"
+    state: absent
+  loop: [lamware-shared-src, .cache, .ansible, tests]
+
+# The venv: a hashed lock, a wheelhouse root builds, an offline install as root.
+# The same mechanism as the pipeline venv (#815); see that role for the reasoning.
+- name: Deploy the api venv lock
+  ansible.builtin.copy:
+    src: venv-requirements.lock
+    dest: "{{ api_install_dir }}/venv-requirements.lock"
+    owner: root
+    group: "{{ api_user }}"
+    mode: "0640"
+  register: api_venv_lock
+
+- name: Check whether the api wheelhouse already holds wheels
+  ansible.builtin.find:
+    paths: "{{ api_install_dir }}/wheelhouse"
+    patterns: "*.whl"
+  register: api_wheelhouse_existing
+
+# A changed lock (including the first one, which replaces the service-owned venv)
+# rebuilds the wheelhouse and the venv from nothing: pip never uninstalls.
+- name: Empty the api wheelhouse and remove the venv when the lock changed  # noqa: no-handler
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ api_install_dir }}/wheelhouse"
+    - "{{ api_install_dir }}/venv"
+  when: api_venv_lock.changed
+
+- name: Create the api wheelhouse directory
+  ansible.builtin.file:
+    path: "{{ api_install_dir }}/wheelhouse"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Create the api virtualenv as root
   ansible.builtin.command:
     cmd: python3 -m venv "{{ api_install_dir }}/venv"
     creates: "{{ api_install_dir }}/venv/bin/pip"
-  become: true
-  become_user: "{{ api_user }}"
 
-- name: Install lamware-api dependencies into venv
+- name: Populate the api wheelhouse from the lock (as root, hashes required)
+  ansible.builtin.command:
+    cmd: >
+      python3 -m pip download
+      --dest {{ api_install_dir }}/wheelhouse
+      --require-hashes --only-binary :all: --no-deps
+      -r {{ api_install_dir }}/venv-requirements.lock
+  register: api_wheelhouse
+  changed_when: "'Saved' in api_wheelhouse.stdout"
+  when: api_venv_lock.changed or api_wheelhouse_existing.matched | int == 0
+
+- name: Install the locked packages into the api venv (offline, as root)
   ansible.builtin.command:
     cmd: >
       {{ api_install_dir }}/venv/bin/pip install
-      fastapi uvicorn[standard] sqlmodel psycopg2-binary pydantic-settings python-multipart asyncpg PyJWT[crypto] httpx
-  become: true
-  become_user: "{{ api_user }}"
+      --no-index --find-links {{ api_install_dir }}/wheelhouse
+      --require-hashes --no-deps
+      -r {{ api_install_dir }}/venv-requirements.lock
+  register: api_venv_thirdparty
+  changed_when: "'Successfully installed' in api_venv_thirdparty.stdout"
+  notify: Restart lamware-api
+
+- name: Install lamware-shared into the api venv (offline, as root)
+  # From the pipeline role's root-owned staging copy. --no-build-isolation uses the
+  # venv's locked setuptools; --force-reinstall because the version never changes.
+  ansible.builtin.command:
+    cmd: >
+      {{ api_install_dir }}/venv/bin/pip install
+      --no-index --no-build-isolation --no-deps --force-reinstall
+      {{ pipeline_install_dir | default('/opt/pipeline') }}/pkg/shared
   changed_when: true
   notify: Restart lamware-api
 
-- name: Stage a writable copy of lamware-shared for the api venv build
-  # pip builds a local source dir IN-TREE (setuptools writes egg_info into it).
-  # The shared staging dir is owned by `pipeline` and only group-READABLE
-  # (g=rX, no write), so a become_user: lamware-api build cannot write egg_info
-  # there → "Cannot update time stamp of directory 'lamware_shared.egg-info'".
-  # Give the service user its own writable copy to build from. (The pipeline
-  # venv installs from the staging dir directly because `pipeline` owns it.)
-  ansible.builtin.copy:
-    src: "{{ pipeline_install_dir | default('/opt/pipeline') }}/pkg/shared/"
-    dest: "{{ api_install_dir }}/lamware-shared-src/"
-    remote_src: true
-    owner: "{{ api_user }}"
-    group: "{{ api_user }}"
-    mode: preserve
-
-- name: Remove stale build artifacts from the api build copy
-  # The staged tree may carry a pipeline-owned egg-info/build from a prior build;
-  # strip them so the service-user build starts clean.
+- name: Make the api venv root-owned and group-readable
   ansible.builtin.file:
-    path: "{{ api_install_dir }}/lamware-shared-src/{{ item }}"
-    state: absent
-  loop:
-    - lamware_shared.egg-info
-    - build
-    - dist
+    path: "{{ api_install_dir }}/venv"
+    owner: root
+    group: "{{ api_user }}"
+    mode: "u=rwX,g=rX,o="
+    recurse: true
+    follow: false
 
-- name: Install lamware-shared into the api venv (as the service user)
-  # Builds from the api-owned writable copy and installs into the service-owned
-  # venv, so the files are service-readable with no follow-up chmod. lamware_shared
-  # is pure-stdlib; the api host is not network-locked so build isolation is fine.
-  # forcereinstall replaces a stale copy cleanly.
-  ansible.builtin.pip:
-    name: "{{ api_install_dir }}/lamware-shared-src"
-    state: forcereinstall
-    virtualenv: "{{ api_install_dir }}/venv"
-  become: true
-  become_user: "{{ api_user }}"
+- name: Precompile the api's bytecode as root (the service cannot write it now)
+  ansible.builtin.command:
+    cmd: "{{ api_install_dir }}/venv/bin/python -m compileall -q {{ api_install_dir }}/app"
+  changed_when: false
 
 - name: Verify the api service user can import the shared submodules
   # Imports the actual submodules the app uses, AS the service user, against the
@@ -219,8 +279,10 @@
   ansible.builtin.template:
     src: lamware-api.env.j2
     dest: "{{ api_install_dir }}/lamware-api.env"
-    owner: "{{ api_user }}"
-    group: "{{ api_user }}"
+    # Read by systemd (EnvironmentFile, as root); the app takes its settings from
+    # the environment and never opens this file, so the service has no access to it.
+    owner: root
+    group: root
     mode: "0600"
   # Was no_log: true. Now that litellm_master_key has no role default, `| mandatory`
   # in this template can actually fire — and no_log would have reported that as

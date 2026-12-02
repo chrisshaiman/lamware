@@ -38,7 +38,7 @@ RestartSec=5
 # Reset action returns HTTP 500. The PAUSE file lives under /opt/pipeline/control
 # (already listed), so pause/resume of the flag itself was unaffected.
 ProtectSystem=strict
-ReadWritePaths={{ api_install_dir }} /opt/pipeline/spool /opt/pipeline/control {{ auto_feeder_state_dir | default('/opt/auto-feeder/state') }} /home/pipeline
+ReadWritePaths=/opt/pipeline/spool /opt/pipeline/control {{ auto_feeder_state_dir | default('/opt/auto-feeder/state') }} /home/pipeline
 ProtectHome=false
 PrivateTmp=true
 ProtectKernelModules=true
