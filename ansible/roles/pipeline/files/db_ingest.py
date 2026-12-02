@@ -13,6 +13,7 @@ from datetime import datetime
 from lamware_pipeline.config import PipelineConfig
 from lamware_pipeline.correlation_rules import correlation_rows
 from lamware_pipeline.db import build_insert, build_update
+from lamware_pipeline.llm_result import llm_stage_error
 from lamware_pipeline.relationships import write_relationships_safe
 from lamware_pipeline.report_depth import bound_report_depth
 from lamware_pipeline.report_depth import describe as describe_depth_cut
@@ -978,7 +979,10 @@ def ingest_to_db(report: dict, existing_analysis_id: int | None = None):
             "volatility_triggered": volatility.flag("triggered", False),
             "ghidra_completed": bool(ghidra.raw("analyzed_files")),
             "ghidra_triggered": ghidra.flag("triggered", False),
-            "interpret_completed": interp.flag("enabled", False) and "error" not in interp,
+            # Both levels (#821): a single-shot path records its failed model call at
+            # analysis.error, which "error" not in interp never saw.
+            "interpret_completed": (interp.flag("enabled", False)
+                                    and llm_stage_error(interp.data) is None),
             "summary_completed": bool(summary.raw("executive_summary")),
             "interpret_model": _clip(interpret_model, "analyses.interpret_model", warnings),
             "interpret_tool_calls": interp.integer("tool_calls_used", 0),
