@@ -391,7 +391,7 @@ def test_the_allowlist_refuses_the_installers_rules_and_passes_the_helpers():
 
 def test_check_23_has_a_control_and_probes_every_service_user():
     smoke = (ROOT / "ansible/roles/security-test/templates/security-smoke-test.sh.j2").read_text()
-    block = smoke[smoke.index('echo "[23/30]'):smoke.index("# Summary + ntfy alert on failure")]
+    block = smoke[smoke.index('echo "[23/31]'):smoke.index("# Summary + ntfy alert on failure")]
     assert 'timeout 3 /usr/bin/tcpdump -i lo -n -c 1 -w - >/dev/null 2>&1; CAP_CTRL=$?' in block
     assert 'fail "capture probe is blind' in block
     for u in ("pipeline", "lamware-api", "auto-feeder", "lamware-notify", "lamware-web-build"):
@@ -413,7 +413,7 @@ def _run30(tmp, *, listed=_HELPERS, allowed=("lamware-capture", "lamware-vm reve
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
     out = env.from_string(smoke).render()
-    body = out[out.index('echo "[30/30]'):out.index("# Summary + ntfy alert on failure")]
+    body = out[out.index('echo "[30/31]'):out.index('echo "[31/31]')]
     b = tmp / "bin"
     b.mkdir()
     marker = tmp / "sudoers.d-cape"
