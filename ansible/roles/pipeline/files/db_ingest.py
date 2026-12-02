@@ -1001,8 +1001,13 @@ def ingest_to_db(report: dict, existing_analysis_id: int | None = None):
 
         # Calculate LLM API cost from token usage
         llm_cost = _calculate_llm_cost(report, root)
-        if not (math.isfinite(llm_cost) and llm_cost < _LLM_COST_LIMIT):
-            warnings.append("llm cost: token usage prices outside numeric(8,4) — not ingested")
+        # Only a cost the column can hold, checked AFTER rounding to its 4 places:
+        # 9999.99996 rounds to 10000.0000 and overflows numeric(8,4) as surely as
+        # 1e6 does. Below zero is not a cost at all, and -10000 overflowed the same
+        # way: the insert failed and the whole analysis was lost (#909).
+        if not (math.isfinite(llm_cost) and 0 <= round(llm_cost, 4) < _LLM_COST_LIMIT):
+            warnings.append("llm cost: token usage prices outside numeric(8,4) "
+                            "or below zero — not ingested")
             llm_cost = None
         analysis_values["llm_cost_usd"] = llm_cost
 
