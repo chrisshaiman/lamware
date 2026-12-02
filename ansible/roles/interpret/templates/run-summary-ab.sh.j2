@@ -1,0 +1,73 @@
+#!/bin/bash
+# =============================================================================
+# run-summary-ab — host-side wrapper for the summary-settings comparison
+#
+# Paired comparison of executive-summary request settings (default / effort low /
+# thinking off) on fixed reports. See roles/interpret/files/summary_ab.py.
+#
+# Usage:
+#   run-summary-ab --reports <dir of <id>.json reports> [--model eval-haiku55] [--repeats 3]
+#
+# Author: Christopher Shaiman
+# License: Apache 2.0
+# =============================================================================
+
+set -euo pipefail
+
+SOCK=/run/litellm/litellm.sock
+if [ ! -S "$SOCK" ]; then
+    echo "[!] LiteLLM socket $SOCK missing — is litellm-socket.service running?" >&2
+    exit 1
+fi
+
+# --reports is read on the HOST side; the container only sees that one directory.
+REPORTS=""
+ARGS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --reports) REPORTS="$2"; shift 2 ;;
+        --reports=*) REPORTS="${1#*=}"; shift ;;
+        *) ARGS+=("$1"); shift ;;
+    esac
+done
+if [ -z "$REPORTS" ] || [ ! -d "$REPORTS" ]; then
+    echo "[!] --reports <dir of <id>.json report files> is required" >&2
+    exit 2
+fi
+
+OUT_DIR="${SUMMARY_AB_OUT:-/opt/interpret/ab-results}"
+mkdir -p "$OUT_DIR"
+
+# Exported, then forwarded BY NAME below. Never inline in podman's argv:
+# /proc/<pid>/cmdline is world-readable, so an inline value is visible to every local
+# user in `ps` for the life of the run (#238). This is the same mistake the #260
+# measurement made from an ad-hoc command line, which is half the reason this wrapper
+# exists at all.
+# The interpret key (V1): a scoped LiteLLM key that calls models and nothing else,
+# not the master key, which administers LiteLLM. This file is root:pipeline 0750.
+export LITELLM_API_KEY="{{ litellm_scoped.interpret | mandatory }}"
+
+exec {{ image_store_lib_dir | default('/usr/local/lib/lamware') }}/lamware-podman run --rm -i \
+    --network=none \
+    --read-only \
+    --cap-drop=ALL \
+    --security-opt=no-new-privileges \
+    --memory={{ interpret_container_memory }} \
+    --cpus={{ interpret_container_cpus }} \
+    --tmpfs /tmp:size=100m \
+    --tmpfs /nonexistent:size=10m \
+    --user 65534:65534 \
+    -v "$SOCK":/run/litellm.sock:ro \
+    -v "$REPORTS":/opt/reports:ro \
+    -v "$OUT_DIR":/opt/out:rw \
+    -v {{ interpret_install_dir }}/summary_ab.py:/opt/summary_ab.py:ro \
+    -e LITELLM_API_KEY \
+    `# ROUTER base, not the /anthropic passthrough. The passthrough serves no local` \
+    `# model at all — local-qwen-llamacpp-re 404s there and 200s here (#273), which` \
+    `# is what the re_backend==local branch in interpret-ghidra.py is doing when it` \
+    `# swaps to summary_client. Pointing at /anthropic silently breaks every arm.` \
+    -e LITELLM_BASE_URL="http://litellm.invalid" \
+    -e LITELLM_UDS=/run/litellm.sock \
+    --entrypoint python3 \
+    localhost/interpret:latest \
+    /opt/summary_ab.py "${ARGS[@]}"
