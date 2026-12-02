@@ -117,6 +117,9 @@ ALLOWED: dict[str, Allowed] = {
     "cape.process_activity.processes[].truncated_fields": _unobserved(
         "written only when a process name, path or command line hit its cap",
         f"{_FILES}/stages/process_activity.py"),
+    "llm_interpretation.analysis.error": _older(
+        "the container's failed model call or refusal (single-shot paths, #590): written "
+        "only when interpretation fails; an older report has it, no recent run (#821)"),
     "ghidra.payload_access_error": _unobserved(
         "written only when CAPE storage was unreadable (#377)", f"{_FILES}/stages/ghidra.py"),
     "volatility.error": _unobserved("written only when Volatility timed out", _PIPE),

@@ -661,3 +661,27 @@ def test_a_null_correlation_type_takes_the_default():
     from lamware_pipeline.correlation_rules import correlation_rows
     (row,) = correlation_rows([{"type": None, "severity": None, "title": None}])
     assert row[:3] == ("unknown", "unknown", "")
+
+
+# --- #909: a cost the column cannot hold is dropped with a warning, never lost ------
+
+@pytest.mark.parametrize("cost", [-10000.000011, -0.01, 9999.99996, 10000.0, 1e9,
+                                  float("inf"), float("nan")])
+def test_a_cost_outside_numeric_8_4_is_dropped_and_the_analysis_kept(monkeypatch, cost):
+    """Hypothesis found -10000.000011 (#909): only the upper bound was checked, so
+    a large negative cost reached the insert and the analysis was lost. 9999.99996
+    passes a `< 10000` check but rounds to 10000.0000 in the column."""
+    monkeypatch.setattr(db_ingest, "_calculate_llm_cost", lambda *a, **k: cost)
+    run = run_ingest(copy.deepcopy(BASE_REPORT))
+    assert isinstance(run.result, int), run.out
+    assert run.conn.committed and not run.conn.rolled_back
+    assert binding_violations(run.calls) == []
+    assert any("llm cost" in w for w in ingest_warnings(run))
+
+
+@pytest.mark.parametrize("cost", [0.0, 0.0153, 9999.9999])
+def test_a_cost_the_column_holds_is_kept(monkeypatch, cost):
+    monkeypatch.setattr(db_ingest, "_calculate_llm_cost", lambda *a, **k: cost)
+    run = run_ingest(copy.deepcopy(BASE_REPORT))
+    assert binding_violations(run.calls) == []
+    assert not any("llm cost" in w for w in ingest_warnings(run))

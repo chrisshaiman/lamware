@@ -194,6 +194,7 @@ FOLLOWED: tuple[str, ...] = (
     f"{_FILES}/stages/dotnet_agentic.py",    # build_dotnet_interpret_init, broker_from_payload,
                                              # dotnet_input_record, is_agentic_dotnet (#646)
     f"{_FILES}/stages/correlated_evidence.py",  # correlated_evidence (lamware_eval.runner, #674)
+    "pipeline/lamware_pipeline/llm_result.py",  # llm_stage_error (db_ingest, #821)
 )
 
 # Abstract values. Each is a hashable tuple:
