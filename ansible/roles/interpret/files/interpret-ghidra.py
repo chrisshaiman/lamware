@@ -3599,8 +3599,11 @@ def _run() -> None:
         # The ANSWER is 2-3 sentences, but max_tokens also bounds thinking: Haiku 5.5
         # (and the other current models) think by default, and at 200 the whole budget
         # went to thinking -- output_tokens 200, no text (measured 2026-11-25, eval-haiku55).
-        # Disabling thinking is a 400 on several current models, so the budget is raised
-        # instead; the prompt still asks for 2-3 sentences.
+        # How to turn thinking off differs by model: Opus 5.5 rejects {type: "disabled"}
+        # (400), Sonnet 5.5 needs {type: "between_tools"}, and Haiku 5.5 accepts
+        # "disabled" only at effort high or below. The operator picks the model
+        # (ADR-038), so the budget is raised instead, which works for every model;
+        # the prompt still asks for 2-3 sentences. The summary does the same (#908).
         plain_english_max_tokens = 2048
         executive = init_msg.get("executive_summary", "")
         family = init_msg.get("family", "unknown")
