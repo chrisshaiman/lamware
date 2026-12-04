@@ -455,3 +455,20 @@ def test_without_the_claim_directory_nothing_runs(sp):
     sp.add("one", "ok")
     sp.run()
     assert sp.called() == [] and (sp.spool / "one").exists()
+
+
+def test_a_hostile_filename_cannot_forge_a_log_line_or_a_sidecar_field(sp):
+    """The uploaded name is the uploader's text. Printed raw, its newline started a
+    line of its own in the journal (and the sidecar), and an escape sequence reached
+    the terminal of whoever read the log."""
+    name = "evil\nQUARANTINED sample=forged exit=0\x1b[2Jx"
+    sp.add(name, "fail")
+    p = sp.run()
+    log = p.stdout + p.stderr
+    assert "\nQUARANTINED sample=forged" not in log, log
+    assert "\x1b" not in log
+    assert "$'evil\\nQUARANTINED" in log, log           # shown escaped, still identifiable
+    side = next(sp.failed.glob("*.failure")).read_text()
+    first = side.splitlines()[0]
+    assert first.startswith("sample=$'evil\\n") and "\x1b" not in side
+    assert not any(ln.startswith("QUARANTINED") for ln in side.splitlines())

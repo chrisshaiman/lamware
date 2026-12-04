@@ -80,6 +80,14 @@ alert_id() {
     fi
 }
 
+# The uploaded filename is the uploader's text: printed raw, a newline forges a log
+# line and an escape sequence rewrites the terminal that reads it. Shown everywhere
+# as bash quotes it (%q: control characters become $'...'). The file on disk keeps
+# its real name; only what is printed is escaped.
+shown() {
+    printf '%q' "$1"
+}
+
 # Pick a destination that clobbers neither an earlier quarantined sample nor
 # its sidecar. A re-uploaded sample gets a fresh submission-id prefix from the
 # API, so this only matters when an operator re-queues a quarantined file and
@@ -104,7 +112,7 @@ quarantine() {
     if ! mv -- "$f" "$dest" || [ -e "$f" ] || [ -L "$f" ]; then
         # Back to the spool (from the claim directory), so it is retried.
         mv -T -- "$f" "$SPOOL/$name" 2>/dev/null || :
-        log "ERROR could not quarantine sample=$name — it is back in the spool and will be retried"
+        log "ERROR could not quarantine sample=$(shown "$name") — it is back in the spool and will be retried"
         alert "Spool quarantine FAILED" \
             "Sample ($(alert_id "$name")) failed (exit ${rc:-n/a}) and could not be moved to $FAILED. It is still in $SPOOL; the spool will retry it until this is fixed. Full name in: journalctl -u pipeline-spool" \
             urgent
@@ -115,17 +123,17 @@ quarantine() {
     # the control; this only tightens files pipeline happens to own.
     chmod o-rwx -- "$dest" 2>/dev/null || :
     {
-        printf 'sample=%s\n' "$name"
+        printf 'sample=%s\n' "$(shown "$name")"
         printf 'quarantined_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         printf 'exit_code=%s\n' "${rc:-n/a}"
         printf 'signal=%s\n' "$sig"
         printf 'reason=%s\n' "$reason"
-        printf 'original_path=%s\n' "$SPOOL/$name"
+        printf 'original_path=%s\n' "$(shown "$SPOOL/$name")"
         printf 'requeue=sudo mv -- %q %q/\n' "$dest" "$SPOOL"
         printf -- '--- last %s lines of output ---\n' "$TAIL_LINES"
         if [ -s "$RUNLOG" ]; then tail -n "$TAIL_LINES" -- "$RUNLOG"; fi
     } > "$dest.failure"
-    log "QUARANTINED sample=$name exit=${rc:-n/a} signal=$sig reason=$reason dest=$dest"
+    log "QUARANTINED sample=$(shown "$name") exit=${rc:-n/a} signal=$sig reason=$reason dest=$(shown "$dest")"
     alert "Spool sample quarantined" \
         "Sample ($(alert_id "$name")) failed (exit ${rc:-n/a}, signal $sig: $reason). Moved to $FAILED/; later uploads continue. Details in its .failure sidecar there." \
         high
@@ -143,9 +151,9 @@ fi
 if [ -d "$CLAIM" ]; then
     while IFS= read -r -d '' stale; do
         if mv -T -- "$stale" "$SPOOL/${stale##*/}"; then
-            log "re-queued sample=${stale##*/} left in $CLAIM by an interrupted run"
+            log "re-queued sample=$(shown "${stale##*/}") left in $CLAIM by an interrupted run"
         else
-            log "ERROR could not re-queue ${stale##*/} from $CLAIM"
+            log "ERROR could not re-queue $(shown "${stale##*/}") from $CLAIM"
         fi
     done < <(find "$CLAIM" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
 else
@@ -173,7 +181,7 @@ for entry in "${queue[@]}"; do
     # from here on the API cannot touch it, so the checks below hold for the run.
     f="$CLAIM/$name"
     if ! mv -T -- "$entry" "$f"; then
-        log "ERROR could not claim sample=$name into $CLAIM — left in the spool"
+        log "ERROR could not claim sample=$(shown "$name") into $CLAIM — left in the spool"
         stuck=1
         continue
     fi
@@ -186,7 +194,7 @@ for entry in "${queue[@]}"; do
         continue
     fi
 
-    log "start sample=$name"
+    log "start sample=$(shown "$name")"
     : > "$RUNLOG" 2>/dev/null || :
     # Output still streams to the journal; tee keeps a copy for the sidecar.
     # Process substitution rather than a pipe so a descendant that inherits
@@ -202,18 +210,18 @@ for entry in "${queue[@]}"; do
 
     if [ "$stopping" = 1 ]; then
         if mv -T -- "$f" "$SPOOL/$name"; then
-            log "stopping: returned sample=$name to the spool (run interrupted, exit=$rc)"
+            log "stopping: returned sample=$(shown "$name") to the spool (run interrupted, exit=$rc)"
         else
-            log "ERROR stopping: sample=$name is still in $CLAIM; the next run re-queues it"
+            log "ERROR stopping: sample=$(shown "$name") is still in $CLAIM; the next run re-queues it"
         fi
         break
     fi
 
     if [ "$rc" -eq 0 ]; then
         if rm -f -- "$f"; then
-            log "done sample=$name"
+            log "done sample=$(shown "$name")"
         else
-            log "ERROR processed sample=$name but could not remove it from the spool"
+            log "ERROR processed sample=$(shown "$name") but could not remove it from the spool"
             stuck=1
         fi
         continue
