@@ -21,7 +21,12 @@ zeek_repo_key_url: "https://download.opensuse.org/repositories/security:zeek/xUb
 # the desired failure — a repo key is the thing deciding which binaries end up
 # inside a container that parses attacker-controlled PCAPs. On rotation, verify
 # the new key out of band and bump this.
-zeek_repo_key_sha256: b67ae73b8543af4195c930b52a07c208611253fdc519873adcf1190ffcfc1377
+#
+# Bumped 2026-12-04: the pinned copy EXPIRED on 2026-12-02 (apt: EXPKEYSIG), so every
+# fetch failed. The served key is the SAME key, fingerprint
+# F9FA0223B56B116C363737EF5DA57BDD6DD785CA, with its expiry extended to 2029-01-26
+# (OBS extends keys in place). Compared on the host: old and new fingerprints equal.
+zeek_repo_key_sha256: 909acf470dcfc539f362af9a4b565bb803702d579976a238fbe2eef284a78a1e
 # Where the role puts the verified key. Outside the build context: the image no
 # longer configures the repo; only lamware-fetch's resolving container uses the
 # key, mounted at /in/keys/<basename> (build-fetch signing_keys).
