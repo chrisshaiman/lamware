@@ -489,6 +489,8 @@ pipeline_patterns=(
     'python3 /opt/sample-feeder/sample_feeder.py*'
     # Cron jobs. (The daily digest moved to the notify user, #729.)
     '/opt/pipeline/cleanup.sh*'
+    # The same script as a root-owned systemd timer (V15): bash shows as argv[0].
+    '/bin/bash /opt/pipeline/cleanup.sh'
     '/bin/sh -c *pipeline*'
     # Analysis stage wrappers. Every stage shells out to /opt/<role>/run-<name>
     # (run-ghidra, run-volatility, run-interpret, run-triage, run-pcap-analysis

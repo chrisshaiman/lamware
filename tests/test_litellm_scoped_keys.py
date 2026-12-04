@@ -240,7 +240,7 @@ def test_the_key_file_is_root_only_and_the_manager_prints_no_secret():
 # --- check 24, run for real against fixture trees ---------------------------------------
 
 SMOKE = (ANSIBLE / "roles/security-test/templates/security-smoke-test.sh.j2").read_text()
-CHECK24 = SMOKE[SMOKE.index('echo "[24/31]'):SMOKE.index('echo "[25/31]')]
+CHECK24 = SMOKE[SMOKE.index('echo "[24/32]'):SMOKE.index('echo "[25/32]')]
 
 
 def _check24(tmp_path, files: dict[str, str], config=True) -> str:

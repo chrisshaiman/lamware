@@ -11,14 +11,36 @@
 set -uo pipefail
 
 RO_STORE="{{ image_store_ro }}"
-PODMAN="${LAMWARE_PODMAN_BIN:-/usr/bin/podman}"
+# Fixed at deploy time. It used to honour LAMWARE_PODMAN_BIN from the environment,
+# so an environment the pipeline user planted (its user manager's, a login file's)
+# swapped the binary every container ran under while the image-store probe passed.
+PODMAN="{{ image_store_podman_bin | default('/usr/bin/podman') }}"
+
+# The environment steers podman too: CONTAINERS_CONF, CONTAINERS_STORAGE_CONF,
+# CONTAINERS_REGISTRIES_CONF, CONTAINER_HOST, STORAGE_OPTS... override the fresh
+# config below, and LD_* reaches every process it starts. Those are dropped. The
+# rest is kept on purpose: callers forward secrets by NAME (`-e LITELLM_API_KEY`),
+# which podman reads from this environment, so `env -i` would break them.
+while IFS= read -r v; do
+    unset "$v"
+done < <(compgen -e | grep -E '^(CONTAINERS?_|PODMAN_|STORAGE_|BUILDAH_|DOCKER_|REGISTRY_AUTH_FILE$|LD_)')
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# TMPDIR only when it is the caller's own private directory; otherwise /tmp.
+TMP_BASE=/tmp
+if [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ] && [ ! -L "$TMPDIR" ] \
+        && [ "$(stat -c '%u' "$TMPDIR")" = "$(id -u)" ] \
+        && [ $(( 0$(stat -c '%a' "$TMPDIR") & 022 )) -eq 0 ]; then
+    TMP_BASE=$TMPDIR
+fi
+export TMPDIR=$TMP_BASE
 
 if [ ! -d "$RO_STORE/overlay-images" ]; then
     echo "lamware-podman: the read-only image store $RO_STORE is not mounted; refusing to fall back to the user's own store" >&2
     exit 125
 fi
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/lamware-podman.XXXXXX")" || exit 125
+WORK="$(mktemp -d "$TMP_BASE/lamware-podman.XXXXXX")" || exit 125
 cleanup() {
     # Container layers in the throwaway store are owned by subuids.
     "$PODMAN" unshare rm -rf "$WORK" 2>/dev/null || rm -rf "$WORK" 2>/dev/null || true

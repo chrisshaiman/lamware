@@ -1457,6 +1457,21 @@ ADR-025 made the pipeline's code root's. The API was left as it was: `/opt/lamwa
 
 **Rollback:** revert and redeploy `api`. The old tasks chown the directory back to the service and rebuild its venv unpinned. Before deploying, the current venv's `pip freeze` was recorded (the lock is that list), so the same versions can be reinstalled by hand if a revert is ever needed without the old tasks.
 
+### Amendment (2026-12-04): what the pipeline user can still change about itself
+
+Root-owned code is only half of ADR-025 if the user can arrange for its own code to run anyway. Three routes did that, each outliving every deploy:
+
+- **Its crontab.** `pipeline` was in `/etc/cron.allow`, so `crontab -e` could add any nightly job. The cleanup it ran is now a root-owned systemd timer (`pipeline-cleanup.timer`, `User=pipeline`); the crontab is deleted and `pipeline` leaves `cron.allow`.
+- **Its systemd user manager.** Lingering keeps the manager running from boot (rootless podman needs it), and it loads units from `~/.config/systemd/user` and `~/.local/share/systemd/user`, and environment from `~/.config/environment.d`.
+  - The home's structure (`~`, `~/.config`, `~/.local`, `~/.local/share`) is now `root:pipeline 0750`. Root-owning only the unit directories wouldn't be enough, because the owner of a parent can rename a root-owned child aside.
+  - What the pipeline writes keeps its own ownership: the podman store, CNI, `.cache`, `rundir`, `.ansible`. Its login files are root's.
+- **`lamware-podman`'s environment:**
+  - the podman binary is fixed at deploy time (it read `LAMWARE_PODMAN_BIN`);
+  - variables that steer podman or the loader (`CONTAINERS_*`, `CONTAINER_*`, `PODMAN_*`, `STORAGE_*`, `BUILDAH_*`, `DOCKER_*`, `REGISTRY_AUTH_FILE`, `LD_*`) are dropped, and `PATH` is fixed;
+  - `TMPDIR` is used only when the caller owns it privately;
+  - name-forwarded secrets (`-e LITELLM_API_KEY`) still pass, which rules out `env -i`.
+- **Not closed:** what lasts only until reboot. The runtime unit directory under `/run/user/<uid>` and `systemctl --user set-environment` are writable by the user by design. Security-test check 32 looks in that runtime directory, as well as the persistent unit and environment locations, on every run.
+
 ## ADR-026: CVP frontier models are reached through Claude Platform on AWS, with SigV4 from IAM Roles Anywhere; no static key
 
 **Status:** Superseded by ADR-034 (2026-11-20): retired, its arms moved to ADR-033's eval route. Accepted 2026-11-18 (owner); proposed 2026-11-09.

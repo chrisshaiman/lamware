@@ -76,6 +76,56 @@
     group: pipeline
     mode: "0700"
 
+# The home's STRUCTURE is root's (V15). Lingering keeps pipeline's systemd user
+# manager running, and it loads units from ~/.config/systemd/user and
+# ~/.local/share/systemd/user and environment from ~/.config/environment.d: a
+# pipeline-owned home let a write as pipeline add a service or an LD_PRELOAD that
+# started with every boot, outside the root-owned code tree. Root-owning only those
+# subdirectories is not enough: a user who owns the parent can rename a root-owned
+# directory aside and create its own, so the parents themselves are root's.
+# What pipeline really writes stays its own (measured 2026-12-03: nothing else was
+# created in these directories since May).
+- name: Root owns the pipeline home and the directories user units load from
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: pipeline
+    mode: "0750"
+  loop:
+    - /home/pipeline
+    - /home/pipeline/.config
+    - /home/pipeline/.local
+    - /home/pipeline/.local/share
+
+- name: Keep pipeline's own working directories its own
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: pipeline
+    group: pipeline
+    mode: "0700"
+  loop:
+    - /home/pipeline/.cache
+    - /home/pipeline/.ansible
+    - /home/pipeline/.ansible/tmp
+    - /home/pipeline/rundir
+    - /home/pipeline/.config/cni
+
+- name: Root owns pipeline's login files (sourced by any login shell as it)
+  ansible.builtin.shell: |
+    set -eu
+    for f in .bashrc .profile .bash_logout; do
+      p=/home/pipeline/$f
+      [ -e "$p" ] && [ ! -L "$p" ] || continue
+      [ "$(stat -c '%U' "$p")" = root ] && continue
+      chown root:pipeline "$p"; chmod 0644 "$p"; echo "$f"
+    done
+  args:
+    executable: /bin/bash
+  register: pipeline_login_files
+  changed_when: pipeline_login_files.stdout | length > 0
+
 - name: Deploy Podman containers.conf for pipeline user (cgroupfs, no systemd)
   ansible.builtin.copy:
     dest: /home/pipeline/.config/containers/containers.conf
@@ -1110,20 +1160,67 @@
     group: pipeline
     mode: "0750"
 
-- name: Allow pipeline user to use crontab (hardening restricts via cron.allow)
+# The nightly cleanup is a root-owned systemd timer that runs as pipeline (V15),
+# not a line in pipeline's crontab: a user in /etc/cron.allow can rewrite its own
+# crontab with `crontab -e`, and a job it added there ran every night as it,
+# outside the root-owned code tree, surviving every deploy. The ntfy role made the
+# same move for the same reason (#729).
+- name: Deploy the pipeline cleanup service (runs as pipeline, owned by root)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/pipeline-cleanup.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=lamware nightly report cleanup (was pipeline's crontab, V15)
+
+      [Service]
+      Type=oneshot
+      User=pipeline
+      Group=pipeline
+      WorkingDirectory=/
+      Environment=HOME=/home/pipeline
+      ExecStart={{ pipeline_install_dir }}/cleanup.sh
+
+- name: Deploy the pipeline cleanup timer (03:00, as the crontab was)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/pipeline-cleanup.timer
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=lamware nightly report cleanup
+
+      [Timer]
+      OnCalendar=*-*-* 03:00:00
+
+      [Install]
+      WantedBy=timers.target
+
+- name: Enable the pipeline cleanup timer
+  ansible.builtin.systemd:
+    name: pipeline-cleanup.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# Removed AFTER the timer exists, so there is no night without a cleanup. The
+# crontab file is deleted directly (root reads and removes it whatever cron.allow
+# says; `cron: state=absent` reports ok and removes nothing when the user is not
+# allowed, see the cape role), then the user leaves cron.allow so it cannot make
+# a new one.
+- name: Remove pipeline's crontab
+  ansible.builtin.file:
+    path: /var/spool/cron/crontabs/pipeline
+    state: absent
+
+- name: Remove pipeline from cron.allow
   ansible.builtin.lineinfile:
     path: /etc/cron.allow
     line: pipeline
-    create: true
-    mode: "0600"
-
-- name: Schedule daily report cleanup
-  ansible.builtin.cron:
-    name: "pipeline-report-cleanup"
-    user: pipeline
-    hour: "3"
-    minute: "0"
-    job: "{{ pipeline_install_dir }}/cleanup.sh"
+    state: absent
 
 # ---------------------------------------------------------------------------
 # Container preflight (#576)
