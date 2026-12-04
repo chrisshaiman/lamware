@@ -19,6 +19,7 @@ import requests
 from lamware_pipeline.cape_guest import MACHINE_REQUIRED
 from lamware_pipeline.config import PipelineConfig
 from lamware_shared import safe_write
+from lamware_shared.cape_payloads import CAPE_STORAGE, PAYLOAD_SUBDIRS
 
 from stages.process_activity import summarize_process_activity
 
@@ -635,6 +636,31 @@ def detonation_health(full_report: dict) -> dict:
     }
 
 
+def confined_payload_path(raw: str, task_id, storage: Path = CAPE_STORAGE) -> Path | None:
+    """A payload path from CAPE's report, if it is a regular file in this task's own
+    payload directories (CAPE, files, procdump, dropped); None otherwise.
+
+    The path is CAPE's text, and later stages open it and hand its bytes to Ghidra
+    and the model. It was used as given, so a report naming any file the pipeline
+    can read (its own config, another task's data) would have it analysed and sent
+    on. Checked on the resolved path; a symlink is refused, not followed. Every
+    recorded payload path is <storage>/<task>/CAPE/<sha256> (78 of 78, 2026-12-04).
+    """
+    if not raw or task_id in (None, ""):
+        return None
+    p = Path(raw)
+    try:
+        if p.is_symlink() or not p.is_file():
+            return None
+        real = p.resolve(strict=True)
+        rel = real.relative_to((storage / str(task_id)).resolve())
+    except (OSError, ValueError):
+        return None
+    if len(rel.parts) < 2 or rel.parts[0] not in PAYLOAD_SUBDIRS:
+        return None
+    return real
+
+
 def extract_cape_intel(cape_data: dict, output_dir: Path = None) -> dict:
     """Extract rich intelligence from Cape's full analysis report.
 
@@ -762,17 +788,26 @@ def extract_cape_intel(cape_data: dict, output_dir: Path = None) -> dict:
             {"sha256": p.get("sha256", "")[:20] + "...", "size": p.get("size", 0)}
             for p in payloads[:10]
         ]
-        # Save paths of large payloads for Ghidra + LLM analysis
-        large_payloads = [
-            {
-                "path": p.get("path", ""),
+        # Save paths of large payloads for Ghidra + LLM analysis. Only paths inside
+        # this task's own payload directories (confined_payload_path); the count of
+        # any refused is recorded, so a dropped payload is visible, not silent.
+        large_payloads, refused = [], 0
+        for p in sorted(payloads, key=lambda x: x.get("size", 0), reverse=True):
+            if p.get("size", 0) < 1024 or not p.get("path"):
+                continue
+            real = confined_payload_path(p["path"], task_id)
+            if real is None:
+                refused += 1
+                continue
+            large_payloads.append({
+                "path": str(real),
                 "sha256": p.get("sha256", ""),
                 "size": p.get("size", 0),
                 "cape_type": p.get("cape_type", "unknown"),
-            }
-            for p in sorted(payloads, key=lambda x: x.get("size", 0), reverse=True)
-            if p.get("size", 0) >= 1024 and p.get("path")
-        ][:5]  # top 5 by size
+            })
+        large_payloads = large_payloads[:5]  # top 5 by size
+        if refused:
+            intel["payload_paths_refused"] = refused
         if large_payloads:
             intel["large_payloads"] = large_payloads
 
