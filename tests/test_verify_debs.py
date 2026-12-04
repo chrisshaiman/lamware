@@ -208,3 +208,28 @@ def test_a_cached_index_is_reused_only_while_it_still_matches(tmp_path):
     p = subprocess.run(args, capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stderr                         # re-fetched, still verified
     assert entry.read_bytes() != b"tampered index"
+
+
+def test_an_index_that_is_not_needed_is_not_fetched(tmp_path):
+    """Every package matches in main, so universe's index (listed in InRelease but
+    missing on the server, as a 503 would leave it) is never downloaded."""
+    home, pub = _key(tmp_path, "archive")
+    uri = _repo(tmp_path, DEBS, signers=[home])
+    inrel = tmp_path / "repo/dists/noble/InRelease"
+    body = _gpg(home, "--decrypt", inp=inrel.read_bytes()).stdout.decode()
+    body += " " + "0" * 64 + " 123 universe/binary-amd64/Packages.gz\n"
+    inrel.write_bytes(_gpg(home, "--clearsign", inp=body.encode()).stdout)
+    d = tmp_path / "debs"
+    d.mkdir()
+    for f, b in DEBS.items():
+        (d / f).write_bytes(b)
+    src = tmp_path / "sources.list"
+    src.write_text(f"deb [signed-by=/usr/share/keyrings/test.gpg] {uri} noble main universe\n")
+    args = [sys.executable, "-I", str(SCRIPT), "--sources", str(src), "--debs", str(d),
+            "--keys", json.dumps({"/usr/share/keyrings/test.gpg": str(pub)}), "--manifest", str(tmp_path / "m")]
+    p = subprocess.run(args, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+    # ...but a package only the unreachable index could vouch for fails the check.
+    (d / "extra_1.0_amd64.deb").write_bytes(b"x")
+    p = subprocess.run(args, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 2 and "still unverified" in p.stderr

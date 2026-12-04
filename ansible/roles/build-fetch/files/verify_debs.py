@@ -75,7 +75,9 @@ def parse_source(line: str) -> dict:
 
 # http/https for the repositories; file for the tests' on-disk repository.
 ALLOWED_SCHEMES = ("http", "https", "file")
-RETRY_WAITS = (5, 15, 45, 90)   # snapshot.ubuntu.com answers 502/503 under load (2026-12-04)
+# snapshot.ubuntu.com answered 503 to about a third of requests on 2026-12-04, and one
+# index five times running; retries stop at ~6 minutes per file.
+RETRY_WAITS = (5, 10, 20, 40, 60, 90, 120)
 
 
 def fetch(url: str) -> bytes:
@@ -96,6 +98,8 @@ def fetch(url: str) -> bytes:
                 raise Failure(f"{url}: HTTP {e.code}") from e
             last = f"HTTP {e.code}"
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as e:
+            if scheme == "file":   # a local file that is not there will not appear on retry
+                raise Failure(f"{url}: {e}") from e
             last = f"{type(e).__name__}: {e}"
         if wait is None:
             break
@@ -206,20 +210,18 @@ def index_bytes(url: str, want: str, size: int, cache_dir: Path | None) -> bytes
     return raw
 
 
-def index_for(src: dict, keys: dict, work: Path, cache: dict, cache_dir: Path | None = None) -> dict[str, str]:
+def indexes(src: dict, keys: dict, work: Path, cache_dir: Path | None):
+    """Yield the parsed Packages indexes of one source line, in its component order
+    (main first), each checked against the line's verified InRelease. A generator,
+    so the caller stops downloading once every package has matched."""
     base = src["uri"] if src["suite"] == "/" else f"{src['uri']}dists/{src['suite']}/"
     release = verify_inrelease(fetch(base + "InRelease"), keyring_for(src["signed_by"], keys, work), work)
     entries = sha256_entries(release)
-    names: dict[str, str] = {}
     for path in packages_paths(src, entries):
-        url = base + path
-        if url not in cache:
-            want, size = entries[path]
-            raw = index_bytes(url, want, size, cache_dir)
-            text = lzma.decompress(raw) if path.endswith(".xz") else gzip.decompress(raw) if path.endswith(".gz") else raw
-            cache[url] = parse_packages(text.decode("utf-8", errors="replace"))
-        names.update(cache[url])
-    return names
+        want, size = entries[path]
+        raw = index_bytes(base + path, want, size, cache_dir)
+        text = lzma.decompress(raw) if path.endswith(".xz") else gzip.decompress(raw) if path.endswith(".gz") else raw
+        yield parse_packages(text.decode("utf-8", errors="replace"))
 
 
 def main() -> int:
@@ -237,30 +239,45 @@ def main() -> int:
         debs = sorted(p for p in Path(a.debs).iterdir() if p.name.endswith(".deb"))
         if not debs:
             raise Failure(f"no .deb files in {a.debs}")
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            (work / "gnupg").mkdir(mode=0o700)
-            known: dict[str, str] = {}
-            cache: dict = {}
-            for src in sources:
-                known.update(index_for(src, keys, work, cache,
-                                       Path(a.cache_dir) if a.cache_dir else None))
-    except (Failure, OSError, ValueError, subprocess.CalledProcessError) as e:
+    except (Failure, OSError, ValueError) as e:
         print(f"verify-debs: {e}", file=sys.stderr)
         return 2
-    bad, lines = [], []
+    bad, have = [], {}
     for p in debs:
         if p.is_symlink() or not p.is_file():
             bad.append(f"{p.name}: not a regular file")
-            continue
-        got = hashlib.sha256(p.read_bytes()).hexdigest()
-        want = known.get(p.name)
-        if want is None:
-            bad.append(f"{p.name}: in no signed index")
-        elif got != want:
-            bad.append(f"{p.name}: sha256 {got} != index {want}")
         else:
-            lines.append(f"{got}  {p.name}")
+            have[p.name] = hashlib.sha256(p.read_bytes()).hexdigest()
+    # Walk the signed indexes only until every package has a verdict. A name an
+    # index lists with ANOTHER hash is a mismatch now; one no index lists stays
+    # pending until the indexes run out.
+    pending, matched, wrong = dict(have), {}, {}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "gnupg").mkdir(mode=0o700)
+            cache_dir = Path(a.cache_dir) if a.cache_dir else None
+            for src in sources:
+                if not pending:
+                    break
+                for names in indexes(src, keys, work, cache_dir):
+                    for name in list(pending):
+                        if name in names:
+                            if names[name] == pending[name]:
+                                matched[name] = pending.pop(name)
+                            else:
+                                wrong.setdefault(name, names[name])
+                    if not pending:
+                        break
+    except (Failure, OSError, ValueError, subprocess.CalledProcessError) as e:
+        print(f"verify-debs: {e} ({len(pending)} package(s) still unverified)", file=sys.stderr)
+        return 2
+    for name in sorted(pending):
+        if name in wrong:
+            bad.append(f"{name}: sha256 {have[name]} != index {wrong[name]}")
+        else:
+            bad.append(f"{name}: in no signed index")
+    lines = [f"{matched[n]}  {n}" for n in sorted(matched)]
     if bad:
         print("verify-debs: REFUSED\n  " + "\n  ".join(bad), file=sys.stderr)
         return 1
