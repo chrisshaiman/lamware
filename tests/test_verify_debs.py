@@ -184,3 +184,27 @@ def test_a_source_with_another_url_scheme_is_refused(tmp_path):
     _repo(tmp_path, DEBS, signers=[home])
     p, _ = _run(tmp_path, DEBS, "ftp://example.invalid/repo/", pub)
     assert p.returncode == 2 and "scheme 'ftp' not allowed" in p.stderr
+
+
+def test_a_cached_index_is_reused_only_while_it_still_matches(tmp_path):
+    """The cache saves downloads but is never trusted: a tampered cached index is
+    re-fetched, and the fresh, verified copy decides."""
+    home, pub = _key(tmp_path, "archive")
+    uri = _repo(tmp_path, DEBS, signers=[home])
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    d = tmp_path / "debs"
+    d.mkdir()
+    for f, b in DEBS.items():
+        (d / f).write_bytes(b)
+    src = tmp_path / "sources.list"
+    src.write_text(f"deb [signed-by=/usr/share/keyrings/test.gpg] {uri} noble main\n")
+    args = [sys.executable, "-I", str(SCRIPT), "--sources", str(src), "--debs", str(d),
+            "--keys", json.dumps({"/usr/share/keyrings/test.gpg": str(pub)}),
+            "--manifest", str(tmp_path / "m"), "--cache-dir", str(cache)]
+    assert subprocess.run(args, capture_output=True, timeout=120).returncode == 0
+    (entry,) = list(cache.iterdir())
+    entry.write_bytes(b"tampered index")                      # poison the cache
+    p = subprocess.run(args, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr                         # re-fetched, still verified
+    assert entry.read_bytes() != b"tampered index"

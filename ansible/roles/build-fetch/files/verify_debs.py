@@ -186,7 +186,27 @@ def parse_packages(text: str) -> dict[str, str]:
     return out
 
 
-def index_for(src: dict, keys: dict, work: Path, cache: dict) -> dict[str, str]:
+def index_bytes(url: str, want: str, size: int, cache_dir: Path | None) -> bytes:
+    """A Packages index whose SHA-256 is what the VERIFIED InRelease lists. Reused
+    from cache_dir (named by that hash) only when its bytes still hash to it, so the
+    cache saves downloads without being trusted: the hash is always re-checked."""
+    cached = cache_dir / want if cache_dir else None
+    if cached and cached.is_file() and not cached.is_symlink():
+        raw = cached.read_bytes()
+        if hashlib.sha256(raw).hexdigest() == want and len(raw) == size:
+            return raw
+    raw = fetch(url)
+    got = hashlib.sha256(raw).hexdigest()
+    if got != want or len(raw) != size:
+        raise Failure(f"{url}: sha256 {got} != InRelease {want}")
+    if cached:
+        tmp = cached.with_suffix(".tmp")
+        tmp.write_bytes(raw)
+        tmp.replace(cached)
+    return raw
+
+
+def index_for(src: dict, keys: dict, work: Path, cache: dict, cache_dir: Path | None = None) -> dict[str, str]:
     base = src["uri"] if src["suite"] == "/" else f"{src['uri']}dists/{src['suite']}/"
     release = verify_inrelease(fetch(base + "InRelease"), keyring_for(src["signed_by"], keys, work), work)
     entries = sha256_entries(release)
@@ -194,11 +214,8 @@ def index_for(src: dict, keys: dict, work: Path, cache: dict) -> dict[str, str]:
     for path in packages_paths(src, entries):
         url = base + path
         if url not in cache:
-            raw = fetch(url)
             want, size = entries[path]
-            got = hashlib.sha256(raw).hexdigest()
-            if got != want or len(raw) != size:
-                raise Failure(f"{url}: sha256 {got} != InRelease {want}")
+            raw = index_bytes(url, want, size, cache_dir)
             text = lzma.decompress(raw) if path.endswith(".xz") else gzip.decompress(raw) if path.endswith(".gz") else raw
             cache[url] = parse_packages(text.decode("utf-8", errors="replace"))
         names.update(cache[url])
@@ -211,6 +228,8 @@ def main() -> int:
     ap.add_argument("--debs", required=True, help="directory of fetched .deb files")
     ap.add_argument("--keys", required=True, help='JSON {"<signed-by path>": "<host keyring>"}')
     ap.add_argument("--manifest", required=True, help="where to write the verified sha256s")
+    ap.add_argument("--cache-dir", default=None,
+                    help="root-owned dir of Packages indexes named by sha256 (re-checked on use)")
     a = ap.parse_args()
     try:
         keys = json.loads(a.keys)
@@ -224,7 +243,8 @@ def main() -> int:
             known: dict[str, str] = {}
             cache: dict = {}
             for src in sources:
-                known.update(index_for(src, keys, work, cache))
+                known.update(index_for(src, keys, work, cache,
+                                       Path(a.cache_dir) if a.cache_dir else None))
     except (Failure, OSError, ValueError, subprocess.CalledProcessError) as e:
         print(f"verify-debs: {e}", file=sys.stderr)
         return 2

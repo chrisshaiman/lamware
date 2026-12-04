@@ -50,5 +50,7 @@
                | to_json }}
           - --manifest
           - "{{ build_fetch_verify_dir }}/{{ hb_name }}-{{ hb_set.name }}.sha256"
+          - --cache-dir
+          - "{{ build_fetch_verify_dir }}/index-cache"
       register: hb_verify_run
       changed_when: true

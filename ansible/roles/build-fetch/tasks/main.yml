@@ -77,10 +77,13 @@
     group: root
     mode: "0755"
 
-- name: Create root's package-check directory
+- name: Create root's package-check directory and its index cache
   ansible.builtin.file:
-    path: "{{ build_fetch_verify_dir }}"
+    path: "{{ item }}"
     state: directory
     owner: root
     group: root
     mode: "0700"
+  loop:
+    - "{{ build_fetch_verify_dir }}"
+    - "{{ build_fetch_verify_dir }}/index-cache"
