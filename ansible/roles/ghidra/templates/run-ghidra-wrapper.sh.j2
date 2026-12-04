@@ -118,6 +118,17 @@ if [ "$1" = "--tool" ]; then
         exit 1
     fi
 
+    # Only a report's own Ghidra project (#533). The path comes from the report
+    # (ghidra.project_dir, which the API reads and passes through sudo), and
+    # everything under it is copied into the container. It used to be any directory
+    # the pipeline user could read. Checked on the RESOLVED path, so a link inside a
+    # report cannot point elsewhere; the regex, not a glob, so `*` cannot span `/`.
+    REPORTS_ROOT="{{ pipeline_reports_dir | default('/opt/pipeline/reports') }}"
+    if ! [[ "$PROJECT_DIR" =~ ^${REPORTS_ROOT}/[^/]+/[^/]+/project$ ]]; then
+        echo "Error: --tool project dir must be ${REPORTS_ROOT}/<report>/<dir>/project; got $PROJECT_DIR" >&2
+        exit 1
+    fi
+
     # Ghidra must acquire a write lock to open the project. The persisted
     # project is owned pipeline:lamware (0750), but the container runs as
     # nobody (65534) and cannot write the lock file there — opening fails with
