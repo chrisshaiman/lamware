@@ -58,6 +58,9 @@ python3 - "$@" <<'PY'
 import json, os, sys
 with open(os.environ["STUB_LOG"], "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:],
+                        "env": {k: v for k, v in os.environ.items()
+                                if k.startswith(("CONTAINERS", "CONTAINER_", "PODMAN_", "STORAGE_", "LD_",
+                                                 "LITELLM_", "TMPDIR", "PATH"))},
                         "xdg": os.environ.get("XDG_CONFIG_HOME"),
                         "xdg_listing": sorted(os.listdir(os.environ["XDG_CONFIG_HOME"]))
                         if os.path.isdir(os.environ.get("XDG_CONFIG_HOME", "")) else None}) + "\n")
@@ -68,24 +71,30 @@ PY
 '''
 
 
-def _run_helper(tmp_path: Path, *, store_present: bool) -> tuple[subprocess.CompletedProcess, list[dict], Path]:
+def _run_helper(tmp_path: Path, *, store_present: bool, extra_env: dict | None = None,
+                tmp_mode: int = 0o700) -> tuple[subprocess.CompletedProcess, list[dict], Path]:
     ro = tmp_path / "ro"
     ro.mkdir()
     if store_present:
         (ro / "overlay-images").mkdir()
-    helper = tmp_path / "lamware-podman"
-    helper.write_text(_render("lamware-podman.sh.j2", image_store_ro=str(ro)))
-    helper.chmod(0o755)
     stub = tmp_path / "podman"
     stub.write_text(STUB)
     stub.chmod(0o755)
+    helper = tmp_path / "lamware-podman"
+    # The podman binary is fixed at deploy time now (V15), so the stub goes in
+    # through the template, not through LAMWARE_PODMAN_BIN.
+    helper.write_text(_render("lamware-podman.sh.j2", image_store_ro=str(ro),
+                              image_store_podman_bin=str(stub)))
+    helper.chmod(0o755)
     tmpdir = tmp_path / "tmp"
     tmpdir.mkdir()
+    tmpdir.chmod(tmp_mode)
     log = tmp_path / "log"
     proc = subprocess.run(
         [str(helper), "run", "--rm", "localhost/triage:latest"],
-        env={**os.environ, "LAMWARE_PODMAN_BIN": str(stub), "STUB_LOG": str(log),
-             "TMPDIR": str(tmpdir), "XDG_CONFIG_HOME": str(tmp_path / "users-own-config")},
+        env={**os.environ, "STUB_LOG": str(log),
+             "TMPDIR": str(tmpdir), "XDG_CONFIG_HOME": str(tmp_path / "users-own-config"),
+             **(extra_env or {})},
         capture_output=True, text=True, timeout=30)
     calls = [json.loads(ln) for ln in log.read_text().splitlines()] if log.exists() else []
     return proc, calls, tmpdir
@@ -404,3 +413,36 @@ def test_check_18_requires_exactly_the_images_the_roles_build():
     listed = yaml.safe_load((ROLES / "security-test/defaults/main.yml").read_text())[
         "security_test_pipeline_images"]
     assert len(tags) == 14 and sorted(listed) == sorted(tags)
+
+
+# --- V15: a planted environment cannot steer podman --------------------------------
+
+PLANTED = {
+    "LAMWARE_PODMAN_BIN": "/tmp/evil-podman",
+    "CONTAINERS_CONF": "/tmp/evil.conf",
+    "CONTAINERS_STORAGE_CONF": "/tmp/evil-storage.conf",
+    "CONTAINER_HOST": "unix:///tmp/evil.sock",
+    "STORAGE_OPTS": "additionalimagestore=/tmp/evil",
+    "LD_PRELOAD": "/tmp/evil.so",
+    "PATH": "/tmp/evil-bin:/usr/bin:/bin",
+    "LITELLM_API_KEY": "forwarded-by-name",
+}
+
+
+def test_a_planted_environment_is_dropped_but_named_secrets_survive(tmp_path, _needs_bash):
+    proc, calls, _ = _run_helper(tmp_path, store_present=True, extra_env=PLANTED)
+    assert proc.returncode == 0, proc.stderr
+    # The stub ran (the fixed binary, not /tmp/evil-podman); the second call is cleanup.
+    call = next(c for c in calls if "run" in c["argv"] and c["argv"][0] != "unshare")
+    env = call["env"]
+    for k in ("CONTAINERS_CONF", "CONTAINERS_STORAGE_CONF", "CONTAINER_HOST", "STORAGE_OPTS", "LD_PRELOAD"):
+        assert k not in env, k
+    assert env["PATH"] == "/usr/sbin:/usr/bin:/sbin:/bin"
+    assert env["LITELLM_API_KEY"] == "forwarded-by-name"     # `-e LITELLM_API_KEY` still works
+
+
+def test_a_tmpdir_others_can_write_is_not_used(tmp_path, _needs_bash):
+    proc, calls, tmpdir = _run_helper(tmp_path, store_present=True, tmp_mode=0o777)
+    assert proc.returncode == 0, proc.stderr
+    assert next(c for c in calls if "run" in c["argv"] and c["argv"][0] != "unshare")["env"]["TMPDIR"] == "/tmp"
+    assert not any(tmpdir.iterdir())
