@@ -68,11 +68,17 @@ pcap_analysis_debs:
 # in 8.1/8.2, and LTS takes fixes without feature churn. 9.0.0 (a fresh .0) was
 # the alternative. OBS drops superseded LTS builds too: when 8.0.11 ships, a fresh
 # fetch fails until this pin moves; already-fetched packages keep deploying.
+#
+# Moved 2026-12-04, by the owner: zeek-lts 9.0.2-0. OBS had dropped every 8.0.x and
+# lists only 9.0.2, so 8.0.10 could neither be fetched again nor checked by root
+# against the repository's signed index (verify-debs refuses a package no signed
+# index vouches for). Same LTS package; the analyser's output was compared on the
+# same captures before and after.
 pcap_analysis_zeek_obs_repo: "http://download.opensuse.org/repositories/security:/zeek/xUbuntu_24.04/"
 pcap_analysis_zeek_obs_sources:
   - "deb [signed-by=/in/keys/zeek-repo-key.asc] {{ pcap_analysis_zeek_obs_repo }} /"
 # `zeek-lts` depends on its components at exactly its own version
 # (zeek-lts-core, zeekctl-lts, zeek-lts-zkg, ...), so pinning it pins the set.
-pcap_analysis_zeek_version: "8.0.10-0"
+pcap_analysis_zeek_version: "9.0.2-0"
 pcap_analysis_zeek_debs:
   - "zeek-lts={{ pcap_analysis_zeek_version }}"
