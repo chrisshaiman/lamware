@@ -55,3 +55,12 @@ hb_pipeline_podman: "podman --root {{ hb_store_graph }} --runroot {{ hb_store_se
 hb_pipeline_env:
   XDG_CONFIG_HOME: "{{ hb_store_sealed }}/build-config"
 
+# Root's own check of every fetched .deb against the repository's signed metadata
+# (verify-debs). Each signed-by= path the package sets name, mapped to the HOST's
+# copy of that key: root does not trust the keyring inside lamware-fetch's image.
+# The Debian archive keys come from Ubuntu's debian-archive-keyring package.
+build_fetch_verify_dir: /var/lib/lamware-build-verify
+build_fetch_verify_keyrings:
+  /usr/share/keyrings/ubuntu-archive-keyring.gpg: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+  /usr/share/keyrings/debian-archive-keyring.gpg: /usr/share/keyrings/debian-archive-keyring.gpg
+  /usr/share/keyrings/debian-archive-keyring.pgp: /usr/share/keyrings/debian-archive-keyring.gpg

@@ -272,6 +272,16 @@
     cmd: find "{{ hb_build_dir }}/debs" -mindepth 2 \( -name partial -o -name lock \) -prune -exec rm -rf {} +
   changed_when: false
 
+# Root's own check, on the root-owned copy the build will read: every .deb must
+# match the repository's SIGNED index (verify-debs). The fetch user's apt check ran
+# in an image and a directory that user controls, so it is not root's evidence.
+- name: "{{ hb_name }}: verify each package set against its signed repository (root)"
+  ansible.builtin.include_tasks: image_debs_verify.yml
+  loop: "{{ hb_deb_sets | default([]) }}"
+  loop_control:
+    loop_var: hb_set
+    label: "{{ hb_set.name }}"
+
 - name: "{{ hb_name }}: hand over each base image pipeline does not have"
   ansible.builtin.include_tasks: image_base.yml
   loop: "{{ hb_base_images }}"

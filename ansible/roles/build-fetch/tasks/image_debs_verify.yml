@@ -1,0 +1,54 @@
+---
+# One package set: verify the .debs in the root-owned build context against the
+# signed metadata of the repositories they came from. A manifest is written only
+# after a full, successful verification; a later deploy whose files hash exactly as
+# that manifest records skips the network check, and any difference re-verifies.
+- name: "{{ hb_name }}/{{ hb_set.name }}: hash the packages the build will install"
+  ansible.builtin.shell:
+    cmd: >
+      set -o pipefail;
+      cd "{{ hb_build_dir }}/debs/{{ hb_set.name }}" &&
+      find . -maxdepth 1 -name '*.deb' -printf '%f\n' | LC_ALL=C sort |
+      while read -r f; do printf '%s  %s\n' "$(sha256sum < "$f" | cut -d' ' -f1)" "$f"; done
+    executable: /bin/bash
+  register: hb_verify_now
+  changed_when: false
+
+- name: "{{ hb_name }}/{{ hb_set.name }}: read root's record of the last verified set"
+  ansible.builtin.slurp:
+    src: "{{ build_fetch_verify_dir }}/{{ hb_name }}-{{ hb_set.name }}.sha256"
+  register: hb_verify_known
+  failed_when: false
+
+- name: "{{ hb_name }}/{{ hb_set.name }}: verify against the signed repository (root, network)"
+  when: >-
+    hb_verify_known.content is not defined
+    or (hb_verify_known.content | b64decode | trim) != (hb_verify_now.stdout | trim)
+  block:
+    - name: "{{ hb_name }}/{{ hb_set.name }}: write root's copy of the sources"
+      ansible.builtin.copy:
+        content: "{{ hb_set.sources | join('\n') }}\n"
+        dest: "{{ build_fetch_verify_dir }}/{{ hb_name }}-{{ hb_set.name }}.sources.list"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: "{{ hb_name }}/{{ hb_set.name }}: verify-debs"
+      ansible.builtin.command:
+        argv:
+          - /usr/local/lib/lamware/verify-debs
+          - --sources
+          - "{{ build_fetch_verify_dir }}/{{ hb_name }}-{{ hb_set.name }}.sources.list"
+          - --debs
+          - "{{ hb_build_dir }}/debs/{{ hb_set.name }}"
+          - --keys
+          - >-
+            {{ build_fetch_verify_keyrings
+               | combine(dict(hb_set.signing_keys | default([])
+                              | map('basename') | map('regex_replace', '^', '/in/keys/')
+                              | zip(hb_set.signing_keys | default([]))))
+               | to_json }}
+          - --manifest
+          - "{{ build_fetch_verify_dir }}/{{ hb_name }}-{{ hb_set.name }}.sha256"
+      register: hb_verify_run
+      changed_when: true

@@ -62,3 +62,25 @@
     regexp: "^{{ build_fetch_user }}:"
     line: "{{ build_fetch_user }}:{{ build_fetch_subid_start }}:{{ build_fetch_subid_count }}"
   loop: [subuid, subgid]
+
+# --- Root's check of the fetched Debian packages (verify-debs) ---------------
+- name: Install the Debian archive keys for root's package check
+  ansible.builtin.apt:
+    name: debian-archive-keyring
+    state: present
+
+- name: Install verify-debs (root's check of fetched .debs against signed metadata)
+  ansible.builtin.copy:
+    src: verify_debs.py
+    dest: /usr/local/lib/lamware/verify-debs
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create root's package-check directory
+  ansible.builtin.file:
+    path: "{{ build_fetch_verify_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
