@@ -63,6 +63,36 @@
       trail would record thinking=0 on every turn.
     quiet: true
 
+- name: Create /etc/lamware
+  ansible.builtin.file:
+    path: /etc/lamware
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Generate the llama.cpp API key once (kept across deploys)
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    openssl rand -hex 32 > "{{ llamacpp_auth_file }}.new"
+    mv "{{ llamacpp_auth_file }}.new" "{{ llamacpp_auth_file }}"
+  args:
+    creates: "{{ llamacpp_auth_file }}"
+
+- name: The key is root's, readable by the pipeline group (eval runner) only
+  ansible.builtin.file:
+    path: "{{ llamacpp_auth_file }}"
+    owner: root
+    group: pipeline
+    mode: "0640"
+
+- name: Read the llama.cpp API key for this role's own probes
+  ansible.builtin.slurp:
+    src: "{{ llamacpp_auth_file }}"
+  register: _llamacpp_key_file
+  no_log: true
+
 - name: Install llama-cpp unit
   ansible.builtin.template:
     src: llama-cpp.service.j2
@@ -103,11 +133,30 @@
 # only by a static test asserting the value appeared in the file — the value was
 # in the file and never reached the socket. Asking the running server what it
 # actually applied is the only check that can catch that class of bug.
+- name: Without the key, the server refuses (401)
+  # The control is /health, answered above without a key: the server is up, and a
+  # 401 here is the key check, not an outage.
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ llamacpp_port }}/props"
+    status_code: 401
+
 - name: Read the sampling params the server actually applied
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ llamacpp_port }}/props"
+    headers:
+      Authorization: "Bearer {{ _llamacpp_key_file.content | b64decode | trim }}"
     return_content: true
   register: _llamacpp_props
+  # Carries the API key in a header: no_log keeps it out of the deploy log, and the
+  # task never fails itself; the next task (no secret) reports the status and decides.
+  no_log: true
+  failed_when: false
+
+- name: "Report the /props probe (no secret here)"
+  ansible.builtin.assert:
+    that: [_llamacpp_props.status | default(0) == 200]
+    fail_msg: "/props: HTTP {{ _llamacpp_props.status | default('none') }}, {{ _llamacpp_props.msg | default('') }}"
+    quiet: true
 
 - name: Assert the applied sampling profile matches the intended one
   vars:
@@ -148,6 +197,8 @@
 - name: Ask the model a question that requires thinking
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ llamacpp_port }}/v1/chat/completions"
+    headers:
+      Authorization: "Bearer {{ _llamacpp_key_file.content | b64decode | trim }}"
     method: POST
     body_format: json
     body:
@@ -160,6 +211,16 @@
           content: "What is 17*23? Think it through."
     timeout: 180
   register: _llamacpp_reasoning_probe
+  # Carries the API key in a header: no_log keeps it out of the deploy log, and the
+  # task never fails itself; the next task (no secret) reports the status and decides.
+  no_log: true
+  failed_when: false
+
+- name: "Report the reasoning probe (no secret here)"
+  ansible.builtin.assert:
+    that: [_llamacpp_reasoning_probe.status | default(0) == 200]
+    fail_msg: "reasoning: HTTP {{ _llamacpp_reasoning_probe.status | default('none') }}, {{ _llamacpp_reasoning_probe.msg | default('') }}"
+    quiet: true
 
 - name: Assert the server actually surfaces chain-of-thought
   vars:
@@ -207,8 +268,11 @@
 - name: Wait for the model endpoint to accept connections
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ llamacpp_port | default(11435) }}/v1/models"
+    headers:
+      Authorization: "Bearer {{ _llamacpp_key_file.content | b64decode | trim }}"
     status_code: 200
   register: llamacpp_models
+  no_log: true   # the request carries the API key
   retries: "{{ llamacpp_ready_retries | default(30) }}"
   delay: 10
   until: llamacpp_models is succeeded
@@ -218,6 +282,8 @@
 - name: Ask the model to actually generate
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ llamacpp_port | default(11435) }}/v1/chat/completions"
+    headers:
+      Authorization: "Bearer {{ _llamacpp_key_file.content | b64decode | trim }}"
     method: POST
     body_format: json
     body:
@@ -229,6 +295,9 @@
     status_code: 200
     timeout: 120
   register: llamacpp_generate
+  # Carries the API key in a header: no_log keeps it out of the deploy log, and the
+  # task never fails itself; the next task (no secret) reports the status and decides.
+  no_log: true
   changed_when: false
   failed_when: false
 

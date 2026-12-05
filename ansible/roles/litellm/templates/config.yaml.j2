@@ -156,7 +156,7 @@ model_list:
     litellm_params:
       model: "anthropic/qwen3.6"
       api_base: "{{ litellm_llamacpp_anthropic_base | default('http://127.0.0.1:11435') }}"
-      api_key: "sk-none"
+      api_key: "os.environ/LLAMACPP_API_KEY"   # llama-server requires it (llama-cpp role)
 
   # The SUMMARY model, on the same llama.cpp server. Kept separate from -re above
   # on purpose, twice over:
@@ -196,7 +196,7 @@ model_list:
     litellm_params:
       model: "openai/qwen3.6"
       api_base: "{{ litellm_llamacpp_openai_base | default('http://127.0.0.1:11435/v1') }}"
-      api_key: "sk-none"
+      api_key: "os.environ/LLAMACPP_API_KEY"   # llama-server requires it (llama-cpp role)
       chat_template_kwargs:
         enable_thinking: false
   # Offline summary mode: identical to local-qwen-llamacpp, and deliberately given
@@ -206,7 +206,7 @@ model_list:
     litellm_params:
       model: "openai/qwen3.6"
       api_base: "{{ litellm_llamacpp_openai_base | default('http://127.0.0.1:11435/v1') }}"
-      api_key: "sk-none"
+      api_key: "os.environ/LLAMACPP_API_KEY"   # llama-server requires it (llama-cpp role)
       chat_template_kwargs:
         enable_thinking: false
 {% for seed in litellm_llamacpp_seeds %}
@@ -253,7 +253,7 @@ model_list:
     litellm_params:
       model: "anthropic/qwen3.6"
       api_base: "{{ litellm_llamacpp_anthropic_base | default('http://127.0.0.1:11435') }}"
-      api_key: "sk-none"
+      api_key: "os.environ/LLAMACPP_API_KEY"   # llama-server requires it (llama-cpp role)
 {% endfor %}
   # The stub (ADR-036): a loopback stand-in that answers every LLM stage with valid,
   # fixed replies. Selected only by the `stub` LLM profile; no deployed default

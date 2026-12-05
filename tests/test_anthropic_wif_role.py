@@ -75,7 +75,8 @@ def _wif_vars(**over):
 def _litellm(name, trim=True, **over):
     ctx = {**INTERPRET_DEFAULTS, **LITELLM_DEFAULTS, "litellm_master_key": "k",
            "anthropic_api_key": "PRODKEY", "anthropic_research_api_key": "EVALKEY",
-           "litellm_db_user": "u", "litellm_db_password": "p", "litellm_db_name": "n", **over}
+           "litellm_db_user": "u", "litellm_db_password": "p", "litellm_db_name": "n",
+           "_litellm_llamacpp_api_key": "LLAMAKEY", **over}
     return _env(trim).from_string((LITELLM / "templates" / name).read_text()).render(**ctx)
 
 
