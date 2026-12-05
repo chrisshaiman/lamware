@@ -171,7 +171,8 @@ def _out(root: Path) -> Path:
 
 
 def _ghidra_tool(root: Path):
-    proj = root / "persisted" / "project"
+    # A report's own project: run-ghidra --tool refuses anything else (#533).
+    proj = root / "reports" / "r1" / "pe_x" / "project"
     (proj / "analysis.rep").mkdir(parents=True)
     (proj / "analysis.gpr").write_text("x")
     for p in (proj, proj / "analysis.rep"):
@@ -212,7 +213,8 @@ def _execute(case: str, root: Path, *, fail: bool = False, kill: signal.Signals 
     (stubs / "chmod").chmod(0o755)
     tmp = root / "tmp"
     tmp.mkdir()
-    wrapper = _render(role, root / "wrapper.sh", image_store_lib_dir=str(stubs))
+    wrapper = _render(role, root / "wrapper.sh", image_store_lib_dir=str(stubs),
+                      pipeline_reports_dir=str(root / "reports"))
     argv, out = build(root)
     env = {
         **os.environ,
@@ -409,3 +411,54 @@ def test_a_link_already_at_the_destination_is_replaced_not_written_through(case,
     dest = run.out / "result.json"
     if dest.exists() or dest.is_symlink():
         assert not dest.is_symlink(), "result.json is still the planted link"
+
+
+# --- run-ghidra --tool takes only a report's own project (#533) -----------------------
+
+def _tool(root: Path, project: Path) -> Run:
+    stubs = root / "bin"
+    stubs.mkdir(exist_ok=True)
+    for name in ("podman", "lamware-podman"):
+        (stubs / name).write_text(PODMAN_STUB)
+        (stubs / name).chmod(0o755)
+    tmp = root / "tmp"
+    tmp.mkdir(exist_ok=True)
+    wrapper = _render("ghidra", root / "wrapper.sh", image_store_lib_dir=str(stubs),
+                      pipeline_reports_dir=str(root / "reports"))
+    env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "TMPDIR": str(tmp),
+           "STUB_LOG": str(root / "podman.log"), "STUB_STARTED": str(root / "started"),
+           "LAMWARE_IN_USER_SESSION": "1"}
+    proc = subprocess.run([str(wrapper), "--tool", str(project), "prog", "list_functions", "{}"],
+                          env=env, capture_output=True, text=True, timeout=60)
+    return Run(proc, tmp, None, proc.returncode)
+
+
+def _project(path: Path) -> Path:
+    (path / "analysis.rep").mkdir(parents=True)
+    (path / "analysis.gpr").write_text("x")
+    return path
+
+
+def test_tool_mode_runs_a_reports_own_project(tmp_path):
+    run = _tool(tmp_path, _project(tmp_path / "reports" / "r1" / "pe_x" / "project"))
+    assert run.returncode == 0, run.proc.stderr
+    assert run.run_call
+
+
+@pytest.mark.parametrize("where", ["outside", "too-deep", "not-named-project", "link-out-of-reports"])
+def test_tool_mode_refuses_any_other_directory_before_copying(tmp_path, where):
+    if where == "outside":
+        proj = _project(tmp_path / "elsewhere" / "project")
+    elif where == "too-deep":
+        proj = _project(tmp_path / "reports" / "r1" / "a" / "b" / "project")
+    elif where == "not-named-project":
+        proj = _project(tmp_path / "reports" / "r1" / "pe_x" / "secrets")
+    else:   # a link inside a report that resolves outside it
+        target = _project(tmp_path / "elsewhere" / "project")
+        (tmp_path / "reports" / "r1" / "pe_x").mkdir(parents=True)
+        proj = tmp_path / "reports" / "r1" / "pe_x" / "project"
+        proj.symlink_to(target)
+    run = _tool(tmp_path, proj)
+    assert run.returncode == 1, (where, run.proc.stdout, run.proc.stderr)
+    assert "must be" in run.proc.stderr
+    assert run.calls == [], "the wrapper reached podman before refusing"
