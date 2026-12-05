@@ -171,7 +171,7 @@ def _run29(tmp, *, run_pipeline_allowed=False, wrapper_rc=2, owner="root 755",
     env = jinja2.Environment()  # noqa: S701 - shell, not HTML
     env.filters["bool"] = bool
     out = env.from_string(SMOKE).render()
-    body = out[out.index('echo "[29/32]'):out.index('echo "[30/32]')]
+    body = out[out.index('echo "[29/33]'):out.index('echo "[30/33]')]
     b = tmp / "bin"
     b.mkdir()
     listing = "\\n".join("    " + r for r in rules)

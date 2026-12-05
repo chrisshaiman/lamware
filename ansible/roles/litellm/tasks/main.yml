@@ -54,6 +54,33 @@
   diff: false
   notify: Restart LiteLLM
 
+# llama-server requires an API key (llama-cpp role); LiteLLM sends it for every
+# llama.cpp alias. Read from the host file the llama-cpp role creates; a LiteLLM-only
+# deploy on a host without it fails here, by name, rather than at the first call.
+- name: Check the llama.cpp API key exists
+  ansible.builtin.stat:
+    path: "{{ llamacpp_auth_file | default('/etc/lamware/llamacpp-api-key') }}"
+  register: _litellm_llamacpp_key_stat
+
+- name: Refuse to deploy without the llama.cpp API key
+  ansible.builtin.assert:
+    that: [_litellm_llamacpp_key_stat.stat.exists]
+    fail_msg: >-
+      {{ llamacpp_auth_file | default('/etc/lamware/llamacpp-api-key') }} is missing:
+      deploy the llama-cpp role first (it generates the key).
+    quiet: true
+
+- name: Read the llama.cpp API key
+  ansible.builtin.slurp:
+    src: "{{ llamacpp_auth_file | default('/etc/lamware/llamacpp-api-key') }}"
+  register: _litellm_llamacpp_key
+  no_log: true
+
+- name: Decode the llama.cpp API key for the env file
+  ansible.builtin.set_fact:
+    _litellm_llamacpp_api_key: "{{ _litellm_llamacpp_key.content | b64decode | trim }}"
+  no_log: true
+
 - name: Deploy LiteLLM environment file (contains API key)
   ansible.builtin.template:
     src: litellm.env.j2

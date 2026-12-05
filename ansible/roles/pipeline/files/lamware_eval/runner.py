@@ -94,6 +94,9 @@ _CACHE_READ_MULT = 0.1
 # carries the config it was produced under, rather than depending on someone
 # remembering what the server was running that week.
 _LLAMACPP_PROPS_URL = "http://127.0.0.1:11435/props"
+# llama-server requires an API key (llama-cpp role); /props is not one of its public
+# endpoints. The key file is root's, readable by the pipeline group.
+_LLAMACPP_KEY_FILE = Path("/etc/lamware/llamacpp-api-key")
 _SAMPLING_KEYS = ("temperature", "top_p", "top_k", "min_p", "presence_penalty",
                   "repeat_penalty", "frequency_penalty")
 
@@ -113,7 +116,11 @@ def _server_sampling() -> dict:
     Fails soft: provenance is worth recording, never worth killing a run over.
     """
     try:
-        resp = requests.get(_LLAMACPP_PROPS_URL, timeout=10)
+        key = _LLAMACPP_KEY_FILE.read_text().strip()
+    except OSError as e:
+        return {"error": f"llama.cpp API key unreadable ({_LLAMACPP_KEY_FILE}): {type(e).__name__}"}
+    try:
+        resp = requests.get(_LLAMACPP_PROPS_URL, headers={"Authorization": f"Bearer {key}"}, timeout=10)
         resp.raise_for_status()
         params = resp.json()["default_generation_settings"]["params"]
     except (requests.RequestException, KeyError, ValueError) as e:

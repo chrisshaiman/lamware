@@ -98,3 +98,9 @@ llamacpp_reasoning_format: "deepseek"
 # tasks/main.yml so a typo dies in seconds instead of surviving a ~10-minute model mmap and
 # then being caught (or, before the /props assert existed, not caught at all).
 llamacpp_reasoning_format_choices: [none, deepseek, deepseek-legacy]
+
+# llama-server's API key (--api-key-file). It listened on loopback with no key, so
+# any local account could use the model directly. Generated once on the host;
+# root reads it for the container and LiteLLM, the pipeline group for the eval
+# runner's /props read; no other account can.
+llamacpp_auth_file: /etc/lamware/llamacpp-api-key

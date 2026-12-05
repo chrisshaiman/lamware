@@ -54,7 +54,8 @@ def _render(name: str, **extra) -> str:
     env = jinja2.Environment(undefined=jinja2.StrictUndefined)
     env.filters.setdefault("mandatory", lambda v: v)
     return env.from_string((LITELLM / "templates" / name).read_text()).render(
-        **{**DEFAULTS, "litellm_master_key": "test-key", **extra})
+        **{**DEFAULTS, "litellm_master_key": "test-key",
+           "_litellm_llamacpp_api_key": "test-llamacpp-key", **extra})
 
 
 def _model_list() -> list[dict]:
