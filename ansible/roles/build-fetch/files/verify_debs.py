@@ -131,12 +131,15 @@ def verify_inrelease(data: bytes, keyring: Path, work: Path) -> str:
                        capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
     status = [ln.split()[1:] for ln in r.stdout.splitlines() if ln.startswith("[GNUPG:] ")]
     kinds = {s[0] for s in status if s}
-    # A bad signature always fails. An unchecked one (ERRSIG: a co-signer's key the
-    # host lacks) is acceptable only beside a valid one, as apt accepts it.
-    if "BADSIG" in kinds or ("ERRSIG" in kinds and "VALIDSIG" not in kinds):
+    # A bad signature always fails. Acceptance needs a GOODSIG: gpgv emits it only for
+    # a key that is valid now. VALIDSIG alone also comes with an EXPIRED or REVOKED
+    # key (EXPKEYSIG / REVKEYSIG), which apt refuses: the first draft of this check
+    # accepted the Zeek repository's expired key (2026-12-04). An unchecked
+    # co-signature (ERRSIG: a key the host lacks) is fine beside a good one.
+    if "BADSIG" in kinds:
         raise Failure(f"InRelease signature rejected: {sorted(kinds)}")
-    if "VALIDSIG" not in kinds or not out.exists():
-        raise Failure(f"InRelease has no good signature from the keyring ({sorted(kinds)})")
+    if "GOODSIG" not in kinds or not out.exists():
+        raise Failure(f"InRelease has no good signature from a currently valid key ({sorted(kinds)})")
     return out.read_text(errors="replace")
 
 

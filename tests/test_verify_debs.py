@@ -233,3 +233,22 @@ def test_an_index_that_is_not_needed_is_not_fetched(tmp_path):
     (d / "extra_1.0_amd64.deb").write_bytes(b"x")
     p = subprocess.run(args, capture_output=True, text=True, timeout=120)
     assert p.returncode == 2 and "still unverified" in p.stderr
+
+
+def test_a_signature_from_an_expired_key_is_refused(tmp_path):
+    """gpgv reports VALIDSIG for an expired key's signature too; apt refuses it
+    (EXPKEYSIG), and so must this. The first draft accepted one: the Zeek
+    repository's key had expired on 2026-12-02."""
+    home = tmp_path / "gnupg-old"
+    home.mkdir(mode=0o700)
+    past = ["--faked-system-time", "20200101T000000"]
+    _gpg(home, *past, "--passphrase", "", "--quick-gen-key", "old <old@example.invalid>", "ed25519", "sign", "1d")
+    pub = tmp_path / "old.gpg"
+    pub.write_bytes(_gpg(home, "--export", "old@example.invalid").stdout)
+    builder, _ = _key(tmp_path, "builder")              # builds the repo files
+    uri = _repo(tmp_path, DEBS, signers=[builder])
+    inrel = tmp_path / "repo/dists/noble/InRelease"
+    body = _gpg(builder, "--decrypt", inp=inrel.read_bytes()).stdout
+    inrel.write_bytes(_gpg(home, *past, "--clearsign", inp=body).stdout)   # signed while it was valid
+    p, _ = _run(tmp_path, DEBS, uri, pub)
+    assert p.returncode == 2 and "currently valid key" in p.stderr, p.stderr
