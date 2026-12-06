@@ -2041,9 +2041,9 @@ fatrace ran for 3.8 days (95 hourly snapshots), recording every non-root open, r
 - **`auto-feeder` reads through it:** `/opt/pipeline` (traversal, to reach PAUSE and the reports). Its own state uses phase 2's groups.
 - **Group write nobody needs:** the group carries write access as well as read. As measured on 2026-12-05:
   - 18 reports created before 2026-11-27 have group-writable directories and files (`2770`/`0660`); later reports don't;
-  - `/opt/pipeline/eval-corpus` has 522 group-writable entries.
+  - `/opt/pipeline/eval-corpus` has 522 group-writable entries, but the directory itself is `pipeline:pipeline 2700`, so no other account can reach them. Removing their group write is tidying, not a fix.
 
-  So the API, or the auto-feeder, could alter files the pipeline and its tools read again, and the eval baseline.
+  So the API, or the auto-feeder, could alter files in those 18 reports, which the pipeline and its tools read again.
 
 **Decision:**
 
@@ -2054,7 +2054,11 @@ fatrace ran for 3.8 days (95 hourly snapshots), recording every non-root open, r
 
 **Steps,** each one PR, verified on the host:
 
-1. **Remove group write from the reports tree and `eval-corpus`.** It is enforced by the pipeline role on every deploy, not by a one-off `chmod`, and a security check fails on any group-writable entry there. No reader changes. The pipeline already makes new reports `2750`/`0640`.
+1. **Remove group write from the reports tree,** and from `eval-corpus` as tidying.
+   - It is enforced by the pipeline role on every deploy, as the owner (`pipeline`), not by a one-off `chmod`.
+   - A security check fails on any group-writable entry in either tree.
+   - The two writers that relied on umask set modes explicitly: `safe_write` creates directories `0750`, and promotion masks copies to `0640`.
+   - No reader changes: the pipeline already makes new reports `2750`/`0640`.
 2. **Add `lamware-results` and its ACL entries, and give `lamware-api` membership.** Add only: the API keeps `lamware` until step 3. Restart the API when `/proc` shows it lacks the new group (as phase 2 did).
 3. **Remove the API and the auto-feeder from `lamware`,** one service at a time:
    - first as a systemd override that drops the group;
