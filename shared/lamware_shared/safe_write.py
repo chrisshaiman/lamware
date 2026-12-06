@@ -40,8 +40,13 @@ def _open_dir(root: Path, rel_parts: tuple[str, ...], *, create: bool) -> int:
                 # kernel looks, even when the directory already exists. That
                 # broke every agentic stage run from pipeline-spool.service
                 # (web uploads) at `llm_audit` from 2026-10-08.
+                #
+                # 0o750, not 0o770: group write let every other member of the
+                # report tree's group (the API, the auto-feeder) write into a
+                # report the pipeline reads back. Under the units' umask 022 this
+                # was already 0750; now it doesn't depend on the umask (ADR-031).
                 try:
-                    os.mkdir(part, 0o770, dir_fd=fd)
+                    os.mkdir(part, 0o750, dir_fd=fd)
                 except FileExistsError:
                     pass
             nxt = os.open(part, _DIR_FLAGS, dir_fd=fd)

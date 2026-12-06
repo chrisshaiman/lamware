@@ -111,7 +111,7 @@ def _check28() -> str:
     env = jinja2.Environment()  # noqa: S701 - shell, not HTML
     env.filters["bool"] = bool
     out = env.from_string(SMOKE).render()
-    return out[out.index('echo "[28/33]'):out.index('echo "[29/33]')]
+    return out[out.index('echo "[28/34]'):out.index('echo "[29/34]')]
 
 
 def _run28(tmp, allowed=GOOD, live_groups="1000 2001 2002", sudo_works=True):

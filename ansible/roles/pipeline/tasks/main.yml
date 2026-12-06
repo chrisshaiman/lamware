@@ -705,6 +705,23 @@
     - "{{ pipeline_install_dir }}/eval"
     - "{{ pipeline_reports_dir }}"
 
+# ADR-031 phase 3, step 1: no group write in the trees the pipeline reads back.
+# Reports created before 2026-11-27 had group-writable directories and files, so
+# every other member of the reports group could write into them. Run as pipeline,
+# the owner of every entry, so root never chmods through a path pipeline controls;
+# find never follows links, and chmod only sees directories and regular files.
+- name: Remove group write from reports and the eval corpus (as their owner)
+  become: true
+  become_user: pipeline
+  ansible.builtin.command:
+    cmd: >-
+      find {{ pipeline_reports_dir }} {{ pipeline_install_dir }}/eval-corpus
+      -user pipeline ( -type d -o -type f ) -perm -g+w
+      -print -exec chmod g-w {} +
+    chdir: /
+  register: _pipeline_group_write_fixed
+  changed_when: _pipeline_group_write_fixed.stdout | length > 0
+
 - name: Create the eval corpus directory (written by lamware_eval at runtime)
   # It used to be created on first use, under a pipeline-owned /opt/pipeline.
   # With /opt/pipeline root-owned, a fresh host needs it made here.
