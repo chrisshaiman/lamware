@@ -714,13 +714,32 @@
   become: true
   become_user: pipeline
   ansible.builtin.command:
+    # A directory pipeline cannot read (a root-only archive, below) is pruned, not
+    # an error: no account but root reaches inside it.
     cmd: >-
       find {{ pipeline_reports_dir }} {{ pipeline_install_dir }}/eval-corpus
-      -user pipeline ( -type d -o -type f ) -perm -g+w
-      -print -exec chmod g-w {} +
+      ( -type d ! -readable -prune ) -o
+      ( -user pipeline ( -type d -o -type f ) -perm -g+w -print -exec chmod g-w {} + )
     chdir: /
   register: _pipeline_group_write_fixed
   changed_when: _pipeline_group_write_fixed.stdout | length > 0
+
+# Hand-made archives in the eval corpus (2026-08/09) are root-owned with no group or
+# other access at the top, so only root can enter them. Root tidies inside those
+# alone: no other account can reach in to swap an entry for a link while it runs.
+- name: Remove group write inside the eval corpus's root-only archives
+  ansible.builtin.shell: |
+    set -euo pipefail
+    find {{ pipeline_install_dir }}/eval-corpus -mindepth 1 -maxdepth 2 -type d \
+        -user root ! -perm /077 -prune -print0 |
+      while IFS= read -r -d '' top; do
+        find "$top" \( -type d -o -type f \) -perm -g+w -print -exec chmod g-w {} +
+      done
+  args:
+    executable: /bin/bash
+    chdir: /
+  register: _pipeline_group_write_archives
+  changed_when: _pipeline_group_write_archives.stdout | length > 0
 
 - name: Create the eval corpus directory (written by lamware_eval at runtime)
   # It used to be created on first use, under a pipeline-owned /opt/pipeline.

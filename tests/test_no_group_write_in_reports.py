@@ -130,3 +130,50 @@ def test_check34_fails_on_a_group_writable_file(tmp_path):
 
 def test_check34_fails_blind_with_no_reports(tmp_path):
     assert "probe is blind" in _run34(tmp_path, reports=0)
+
+
+def test_the_deploy_task_prunes_a_directory_it_cannot_read(tmp_path):
+    """A root-only archive in the eval corpus made the first deploy fail (rc 1)."""
+    t = _task()
+    cmd = jinja2.Environment().from_string(t["ansible.builtin.command"]["cmd"]).render(  # noqa: S701
+        pipeline_reports_dir=str(tmp_path / "reports"), pipeline_install_dir=str(tmp_path))
+    (tmp_path / "reports" / "r").mkdir(parents=True)
+    locked = tmp_path / "eval-corpus" / "archive"
+    locked.mkdir(parents=True)
+    os.chmod(locked, 0o000)
+    me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+    try:
+        p = subprocess.run(shlex.split(cmd.replace("-user pipeline", f"-user {me}")),
+                           capture_output=True, text=True, cwd="/")
+    finally:
+        os.chmod(locked, 0o700)
+    if os.geteuid() == 0:
+        return            # root reads everything; nothing to prune
+    assert p.returncode == 0, p.stderr
+
+
+def test_the_archive_task_tidies_only_root_only_subtrees(tmp_path):
+    tasks = yaml.safe_load((ROLES / "pipeline/tasks/main.yml").read_text())
+    t = next(x for x in tasks if x.get("name") == "Remove group write inside the eval corpus's root-only archives")
+    me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+    script = jinja2.Environment().from_string(t["ansible.builtin.shell"]).render(  # noqa: S701
+        pipeline_install_dir=str(tmp_path)).replace("-user root", f"-user {me}")
+    ec = tmp_path / "eval-corpus"
+    closed = ec / "archive" / "old"           # top closed to group and other: tidied
+    closed.mkdir(parents=True)
+    os.chmod(ec / "archive", 0o750)
+    os.chmod(closed, 0o700)
+    inner = closed / "r.json"
+    inner.write_text("x")
+    os.chmod(inner, 0o660)
+    open_dir = ec / "shared"                  # group can enter: left to the owner task
+    open_dir.mkdir()
+    os.chmod(open_dir, 0o750)
+    other = open_dir / "f"
+    other.write_text("x")
+    os.chmod(other, 0o660)
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd="/")
+    assert p.returncode == 0, p.stderr
+    assert _mode(inner) & stat.S_IWGRP == 0 and str(inner) in p.stdout
+    assert _mode(other) & stat.S_IWGRP, "a subtree the group can enter is not root's to chmod"
+
