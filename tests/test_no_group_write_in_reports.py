@@ -2,18 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """ADR-031 phase 3, step 1: nothing in the reports tree or the eval corpus is
 group-writable, because the group's other members are not writers there.
-Promotion's modes are tested in pipeline/tests (it needs lamware_pipeline, which
-the top-level CI job does not install).
+safe_write's modes are tested in shared/tests and promotion's in pipeline/tests:
+importing either here made other tests' skip guards pass in CI, which installs
+neither package for this job.
 
-Behavioural where possible: safe_write is called and the modes they
-leave are read back; the deploy task's find runs against a real tree; check 34 runs
+Behavioural where possible: the deploy task's find runs against a real tree; check 34 runs
 against a fake one.
 """
 import os
 import shlex
 import stat
 import subprocess
-import sys
 from pathlib import Path
 
 import jinja2
@@ -21,35 +20,10 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = ROOT / "ansible/roles"
-sys.path.insert(0, str(ROOT / "shared"))
 
 
 def _mode(p: Path) -> int:
     return stat.S_IMODE(os.lstat(p).st_mode)
-
-
-def test_safe_write_makes_directories_without_group_write_even_under_umask_002(tmp_path):
-    from lamware_shared import safe_write
-    old = os.umask(0o002)
-    try:
-        safe_write.write_bytes(tmp_path / "r" / "llm_audit" / "x.json", b"{}", root=tmp_path)
-    finally:
-        os.umask(old)
-    for d in (tmp_path / "r", tmp_path / "r" / "llm_audit"):
-        assert _mode(d) & stat.S_IWGRP == 0, oct(_mode(d))
-    assert _mode(tmp_path / "r" / "llm_audit" / "x.json") & stat.S_IWGRP == 0
-
-
-def test_safe_write_mkdir_mode_is_0750(tmp_path):
-    from lamware_shared import safe_write
-    old = os.umask(0o002)
-    try:
-        fd = safe_write._open_dir(tmp_path, ("a", "b"), create=True)
-        os.close(fd)
-    finally:
-        os.umask(old)
-    for d in (tmp_path / "a", tmp_path / "a" / "b"):
-        assert _mode(d) & stat.S_IWGRP == 0, oct(_mode(d))
 
 
 def _task():
