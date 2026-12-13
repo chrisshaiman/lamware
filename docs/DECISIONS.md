@@ -1923,7 +1923,7 @@ Revert and redeploy `litellm` and `api`. Keys left in LiteLLM's database stay va
 
 ## ADR-031: The `lamware` group is narrowed in measured phases, starting with cape
 
-**Status:** Accepted (2026-11-17, owner). Phase 0 done (2026-11-20); phase 1 deployed 2026-11-22; phase 2 deployed 2026-11-28; phase 3 decided 2026-12-05 (owner); step 1 deployed 2026-12-13 (#927).
+**Status:** Accepted (2026-11-17, owner). Phase 0 done (2026-11-20); phase 1 deployed 2026-11-22; phase 2 deployed 2026-11-28; phase 3 decided 2026-12-05 (owner) and complete 2026-12-13: step 1 #927, step 2 #930, step 3 #932 (API) and #933 (auto-feeder). `lamware`'s only member is `pipeline` (security check 37).
 **Refs:** ADR-025 (root-owned code), ADR-030 (one key per caller), #850, #854 (both exposures through this group)
 
 ### Context
