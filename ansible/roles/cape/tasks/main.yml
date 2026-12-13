@@ -889,13 +889,29 @@
     state: present
   tags: [cape-storage-perms]
 
-- name: Grant the lamware group traversal of CAPE storage
+# ADR-031 phase 3: the API reads CAPE payloads (its investigate tools) through
+# lamware-results, its own read-only group; lamware stays for the pipeline. The
+# group is created here, not left to the pipeline role, so this role's ACL tasks
+# never name a group that does not exist yet.
+- name: Create the API's read-only results group
+  ansible.builtin.group:
+    name: lamware-results
+    system: true
+  tags: [cape-storage-perms]
+
+- name: Grant the reader groups traversal of CAPE storage
+  # As cape, which owns every entry in storage/: root walking a tree cape controls
+  # could be pointed, by a link swapped in mid-walk, at any file on the host and
+  # grant a reader group access to it.
+  become: true
+  become_user: "{{ cape_user | default('cape') }}"
   ansible.posix.acl:
     path: "{{ cape_install_dir }}/storage"
-    entity: lamware
+    entity: "{{ item }}"
     etype: group
     permissions: rx
     state: present
+  loop: "{{ cape_storage_reader_groups }}"
   tags: [cape-storage-perms]
 
 # Inheritance, not repair. The hourly maintenance job used to chgrp -R and
@@ -904,26 +920,38 @@
 # after detonation, so that window was being hit. A default ACL applies to
 # every directory CAPE creates, at creation, and removes an O(corpus) walk that
 # ran every hour forever.
-- name: Make the lamware grant inherit into new analysis directories
+- name: Make the reader groups' grant inherit into new analysis directories
+  # As cape, which owns every entry in storage/: root walking a tree cape controls
+  # could be pointed, by a link swapped in mid-walk, at any file on the host and
+  # grant a reader group access to it.
+  become: true
+  become_user: "{{ cape_user | default('cape') }}"
   ansible.posix.acl:
     path: "{{ cape_install_dir }}/storage/analyses"
-    entity: lamware
+    entity: "{{ item }}"
     etype: group
     permissions: rx
     default: true
     state: present
+  loop: "{{ cape_storage_reader_groups }}"
   tags: [cape-storage-perms]
 
 # The access ACL covers what already exists; `default` only affects directories
 # created from now on.
-- name: Apply the lamware grant to existing analysis directories
+- name: Apply the reader groups' grant to existing analysis directories
+  # As cape, which owns every entry in storage/: root walking a tree cape controls
+  # could be pointed, by a link swapped in mid-walk, at any file on the host and
+  # grant a reader group access to it.
+  become: true
+  become_user: "{{ cape_user | default('cape') }}"
   ansible.posix.acl:
     path: "{{ cape_install_dir }}/storage/analyses"
-    entity: lamware
+    entity: "{{ item }}"
     etype: group
     permissions: rx
     recursive: true
     state: present
+  loop: "{{ cape_storage_reader_groups }}"
   tags: [cape-storage-perms]
 
 # The 929 sample files in binaries/ sit at 0644. Nothing can reach them today —

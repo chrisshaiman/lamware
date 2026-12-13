@@ -82,3 +82,7 @@ cape_web_admin_password_file: /etc/lamware-cape/web-admin-password
 # security-test check 27 fails on any other, in /etc/group or on a running
 # process. libvirt: the polkit rule (ADR-027) grants libvirt access through it.
 cape_supplementary_groups: [libvirt]
+
+# Groups that read CAPE's analyses (ADR-031): lamware for the pipeline,
+# lamware-results for the API's investigate tools. Read only (rx).
+cape_storage_reader_groups: [lamware, lamware-results]

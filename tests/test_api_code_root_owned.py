@@ -83,7 +83,7 @@ def _run31(tmp, *, writable="", rw="/opt/pipeline/spool /home/pipeline", env_sta
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
     out = env.from_string(SMOKE).render()
-    body = out[out.index('echo "[31/34]'):out.index('echo "[32/34]')]
+    body = out[out.index('echo "[31/35]'):out.index('echo "[32/35]')]
     b = tmp / "bin"
     b.mkdir()
     stubs = {
