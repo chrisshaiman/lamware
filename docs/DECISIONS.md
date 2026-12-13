@@ -1923,7 +1923,7 @@ Revert and redeploy `litellm` and `api`. Keys left in LiteLLM's database stay va
 
 ## ADR-031: The `lamware` group is narrowed in measured phases, starting with cape
 
-**Status:** Accepted (2026-11-17, owner). Phase 0 done (2026-11-20); phase 1 deployed 2026-11-22; phase 2 deployed 2026-11-28; phase 3 decided 2026-12-05 (owner), steps below.
+**Status:** Accepted (2026-11-17, owner). Phase 0 done (2026-11-20); phase 1 deployed 2026-11-22; phase 2 deployed 2026-11-28; phase 3 decided 2026-12-05 (owner); step 1 deployed 2026-12-13 (#927).
 **Refs:** ADR-025 (root-owned code), ADR-030 (one key per caller), #850, #854 (both exposures through this group)
 
 ### Context
@@ -2059,6 +2059,7 @@ fatrace ran for 3.8 days (95 hourly snapshots), recording every non-root open, r
    - A security check fails on any group-writable entry in either tree.
    - The two writers that relied on umask set modes explicitly: `safe_write` creates directories `0750`, and promotion masks copies to `0640`.
    - No reader changes: the pipeline already makes new reports `2750`/`0640`.
+   - **Done 2026-12-13 (#927).** The cleanup removed group write from 1,808 entries, plus 323 inside a root-only archive. Check 34 passes across 21 reports and the eval corpus.
 2. **Add `lamware-results` and its ACL entries, and give `lamware-api` membership.** Add only: the API keeps `lamware` until step 3. Restart the API when `/proc` shows it lacks the new group (as phase 2 did).
 3. **Remove the API and the auto-feeder from `lamware`,** one service at a time:
    - first as a systemd override that drops the group;
