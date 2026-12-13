@@ -111,7 +111,7 @@ def _run35(tmp, *, report_ok=True, pay_ok=True, without_group_reads=False, priv_
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
     out = env.from_string(SMOKE).render(pipeline_reports_dir=str(tmp / "reports"), cape_install_dir=str(tmp / "cape"))
-    body = out[out.index('echo "[35/35]'):out.index("# Summary + ntfy alert on failure")]
+    body = out[out.index('echo "[35/36]'):out.index('echo "[36/36]')]
     rep = tmp / "reports" / "r1"
     rep.mkdir(parents=True)
     os.chmod(rep, 0o750)

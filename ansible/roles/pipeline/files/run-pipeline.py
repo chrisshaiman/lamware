@@ -1968,7 +1968,18 @@ def run_replay(report_path: Path, stages: list[str] | None = None) -> dict:
     return report
 
 
+# The pipeline's own umask, whatever started it (#929). Reports are read by the
+# reports group (the API serves them), so they must come out 2750/0640. The
+# upload spool runner sets umask 077 for its sidecars, and a run started from a
+# root shell inherits root's 077: both made report directories 0700 and files
+# 0600, which the API could not read. 027 keeps group read and drops group write
+# and anything for other. Containers keep their own modes (the Volatility dumps
+# stay 0600).
+PIPELINE_UMASK = 0o027
+
+
 def main():
+    os.umask(PIPELINE_UMASK)
     parser = argparse.ArgumentParser(
         prog="run-pipeline",
         description="Run the multi-stage malware analysis pipeline.",
