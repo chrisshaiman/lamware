@@ -39,6 +39,56 @@
       pipeline: [lamware-spool, lamware-seen]
       auto-feeder: [lamware-feeder, lamware-seen]
 
+# ADR-031 phase 3: the API leaves lamware. Add before remove: the one path it still
+# read through lamware outside the pipeline's trees, the digest's data directory
+# (ntfy-alerts role, which runs after this), moves to lamware-results first. The
+# ntfy-alerts role sets the same group on a fresh host. follow: false throughout:
+# the directory is the notify user's, so a link swapped in is re-grouped itself,
+# never its target. /api/alerts returns nothing, silently, on an unreadable digest.
+- name: Check for the digest's data directory
+  ansible.builtin.stat:
+    path: "{{ ntfy_data_dir | default('/var/lib/lamware-notify') }}"
+    follow: false
+  register: pipeline_flow_digest_dir
+
+- name: Regroup the digest's data directory to the API's results group
+  ansible.builtin.file:
+    path: "{{ ntfy_data_dir | default('/var/lib/lamware-notify') }}"
+    state: directory
+    group: lamware-results
+    mode: "2750"
+    follow: false
+  when: pipeline_flow_digest_dir.stat.isdir | default(false)
+
+- name: Find the digest's existing files
+  ansible.builtin.find:
+    paths: "{{ ntfy_data_dir | default('/var/lib/lamware-notify') }}"
+    file_type: file
+  register: pipeline_flow_digest_files
+  when: pipeline_flow_digest_dir.stat.isdir | default(false)
+
+- name: Regroup the digest's existing files to the API's results group
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    group: lamware-results
+    follow: false
+  loop: "{{ pipeline_flow_digest_files.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+- name: Remove the API from lamware (ADR-031 phase 3)
+  ansible.builtin.shell: |
+    set -o pipefail
+    if id -nG lamware-api 2>/dev/null | tr ' ' '\n' | grep -qx lamware; then
+      gpasswd -d lamware-api lamware >/dev/null && echo removed
+    else
+      echo absent
+    fi
+  args:
+    executable: /bin/bash
+  register: pipeline_flow_api_left
+  changed_when: "'removed' in pipeline_flow_api_left.stdout"
+
 # The API is the one long-running member: a process keeps the groups it started
 # with, so it must restart before a path moves to a group it lacks. Measured
 # from /proc, not inferred from whether the task above changed anything (an
@@ -53,6 +103,10 @@
       gid=$(getent group "$g" | cut -d: -f3)
       case "$have" in *" $gid "*) ;; *) echo missing; exit 0 ;; esac
     done
+    # And no longer lamware (phase 3): a process keeps a removed group until it
+    # restarts, so the membership change alone takes nothing away.
+    lw=$(getent group lamware | cut -d: -f3)
+    case "$have" in *" $lw "*) echo missing; exit 0 ;; esac
     echo ok
   args:
     executable: /bin/bash

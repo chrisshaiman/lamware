@@ -7,7 +7,6 @@ Wants=network-online.target postgresql.service
 Type=exec
 User={{ api_user }}
 Group={{ api_user }}
-SupplementaryGroups=lamware
 WorkingDirectory={{ api_install_dir }}
 EnvironmentFile={{ api_install_dir }}/lamware-api.env
 ExecStart={{ api_install_dir }}/venv/bin/uvicorn app.main:app --host {{ api_host }} --port {{ api_port }}

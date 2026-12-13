@@ -37,15 +37,41 @@
     permissions: rx
     state: present
 
-# setgid so the digest's files (latest-digest.json, which /api/alerts serves) are
-# group lamware without the notify user joining that group.
+# setgid so the digest's files (latest-digest.json, which /api/alerts serves) get
+# the reader group without the notify user joining it. The reader is the API alone,
+# through lamware-results (ADR-031 phase 3): it was lamware, which also gave the
+# pipeline and the auto-feeder the digest and its logs.
+- name: Create the API's read-only results group
+  ansible.builtin.group:
+    name: "{{ ntfy_digest_reader_group }}"
+    system: true
+
 - name: Create the notify user's data directory
   ansible.builtin.file:
     path: "{{ ntfy_data_dir }}"
     state: directory
     owner: "{{ ntfy_user }}"
-    group: lamware
+    group: "{{ ntfy_digest_reader_group }}"
     mode: "2750"
+    follow: false
+
+# Files made before the regroup keep their old group; the setgid directory only
+# covers new ones. follow: false: the directory is the notify user's, so a link
+# swapped in here must only ever be re-grouped itself, never its target.
+- name: Find the digest's existing files
+  ansible.builtin.find:
+    paths: "{{ ntfy_data_dir }}"
+    file_type: file
+  register: ntfy_data_files
+
+- name: Regroup the digest's existing files to the reader group
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    group: "{{ ntfy_digest_reader_group }}"
+    follow: false
+  loop: "{{ ntfy_data_files.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
 
 # Moves the digest's existing output out of the code directory once.
 - name: Move the digest's output files to the data directory
@@ -55,7 +81,7 @@
     for f in digest.log digest.log.1 digest.log.2 digest.log.3 digest.err latest-digest.json; do
       src="{{ ntfy_install_dir }}/$f"
       [ -f "$src" ] && [ ! -L "$src" ] || continue
-      [ -e "{{ ntfy_data_dir }}/$f" ] || install -o {{ ntfy_user }} -g lamware -m 0640 "$src" "{{ ntfy_data_dir }}/$f"
+      [ -e "{{ ntfy_data_dir }}/$f" ] || install -o {{ ntfy_user }} -g {{ ntfy_digest_reader_group }} -m 0640 "$src" "{{ ntfy_data_dir }}/$f"
       rm -f -- "$src"; n=$((n+1))
     done
     echo "moved $n"

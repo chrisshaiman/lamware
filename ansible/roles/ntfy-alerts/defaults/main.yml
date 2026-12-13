@@ -40,8 +40,9 @@ ntfy_relay_max_bytes: 16384
 
 # ADR-025 for the notifier (V12): code root-owned in ntfy_install_dir; what the
 # notify user writes (the digest's output) lives here instead. The API reads
-# latest-digest.json from here, through group lamware.
+# latest-digest.json from here, through its read-only group (ADR-031 phase 3).
 ntfy_data_dir: /var/lib/lamware-notify
+ntfy_digest_reader_group: lamware-results
 # The ntfy topic and token, out of the code (the module used to embed them, which
 # made them readable by every lamware account). Root, the notify user and
 # auto-feeder (an ACL) are the only readers; every other caller enqueues.
