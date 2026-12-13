@@ -1,0 +1,103 @@
+---
+# ADR-020 amendment (2026-12-13): IPv6 is off on every interface, the public one
+# included. sysctl.conf disabled it for `all` and `default`, but the provider's
+# cloud-init netplan gave the public interface a static IPv6 address and route,
+# and systemd-networkd re-enables IPv6 on any link configured with an IPv6
+# address or IPv6 link-local addressing. So the host had a public IPv6 address,
+# a default route and sshd answering on it, behind an ip6tables INPUT policy of
+# ACCEPT, with fail2ban watching IPv4 only.
+#
+# No `netplan apply` here: IPv6 was switched off at runtime first, so the running
+# state already matches. This makes the boot config agree with it, and validates
+# the generated networkd files before anything depends on them. The risk moves to
+# the next reboot, which is why the generated config is checked for IPv4 here.
+
+- name: Keep cloud-init from rewriting the network config
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/99-lamware-network-config.cfg
+    content: |
+      # lamware (ADR-020): the netplan config is ours now; cloud-init must not
+      # re-render it (it would bring the provider's IPv6 address back).
+      network: {config: disabled}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the netplan IPv6 remover
+  ansible.builtin.copy:
+    src: netplan-ipv6-off.py
+    dest: /usr/local/lib/lamware/netplan-ipv6-off
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Find the netplan files
+  ansible.builtin.find:
+    paths: /etc/netplan
+    patterns: "*.yaml,*.yml"
+    file_type: file
+  register: networking_netplan_files
+
+- name: Keep a copy of the netplan files before their first edit (rollback)
+  ansible.builtin.shell: |
+    set -eu
+    b=/root/netplan-before-ipv6-off
+    [ -d "$b" ] && { echo exists; exit 0; }
+    install -d -m 0700 "$b"
+    cp -a /etc/netplan/. "$b/"
+    echo saved
+  args:
+    executable: /bin/bash
+  register: networking_netplan_backup
+  changed_when: "'saved' in networking_netplan_backup.stdout"
+
+- name: Remove IPv6 addresses, routes and link-local from netplan
+  ansible.builtin.command:
+    cmd: "/usr/local/lib/lamware/netplan-ipv6-off {{ item.path }}"
+  loop: "{{ networking_netplan_files.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  register: networking_netplan_ipv6
+  changed_when: "'CHANGED' in networking_netplan_ipv6.stdout"
+
+- name: Generate the networkd config from netplan (validates it)
+  ansible.builtin.command: netplan generate
+  changed_when: false
+
+# What the next boot will bring up. A config with no IPv4 left would be a host
+# nobody can reach after a reboot (#563): fail the deploy instead.
+- name: Check the generated config keeps IPv4 and has no IPv6
+  ansible.builtin.shell: |
+    set -eu
+    iface="{{ ansible_default_ipv4.interface | mandatory }}"
+    f="/run/systemd/network/10-netplan-$iface.network"
+    [ -f "$f" ] || { echo "no generated config for $iface ($f)"; exit 1; }
+    grep -qE '^DHCP=(ipv4|yes)$|^Address=[0-9.]+/' "$f" || { echo "$f has no IPv4 (no DHCP=ipv4, no IPv4 Address=)"; exit 1; }
+    bad=$(grep -hE '^(Address|Gateway)=[^#]*:|^LinkLocalAddressing=(ipv6|yes)$|^DHCP=(ipv6|yes)$' /run/systemd/network/10-netplan-*.network || true)
+    [ -z "$bad" ] || { echo "IPv6 still configured: $bad"; exit 1; }
+    echo "ok: $f keeps IPv4, no IPv6"
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Keep IPv6 off on the public interface (sysctl)
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-lamware-ipv6-off.conf
+    content: |
+      # lamware (ADR-020): sysctl.conf disables `all` and `default`, which does not
+      # reach an interface that already exists; name the public one too.
+      net.ipv6.conf.{{ ansible_default_ipv4.interface | mandatory }}.disable_ipv6 = 1
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Switch IPv6 off on the public interface now
+  ansible.builtin.shell: |
+    set -eu
+    p="/proc/sys/net/ipv6/conf/{{ ansible_default_ipv4.interface | mandatory }}/disable_ipv6"
+    [ "$(cat "$p")" = 1 ] && { echo already; exit 0; }
+    echo 1 > "$p"; echo switched
+  args:
+    executable: /bin/bash
+  register: networking_ipv6_runtime
+  changed_when: "'switched' in networking_ipv6_runtime.stdout"

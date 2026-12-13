@@ -1042,6 +1042,37 @@ has been observed. If one is, it joins the filter here, not in a role.
   whether they belong in the persisted set, which is the question this ADR
   exists to ask.
 
+### Amendment (2026-12-13): IPv6 is off on every interface, the public one included
+
+**Context.** The guest-input amendment above says *"IPv6 is disabled host-wide today."*
+Measured on 2026-12-13, it was not:
+- `sysctl.conf` sets `disable_ipv6 = 1` for `all` and `default`, but the public interface's own value was `0`;
+- the interface had a public `/64` and an IPv6 default route, both from the provider's cloud-init netplan. systemd-networkd re-enables IPv6 on any link configured with an IPv6 address or IPv6 link-local addressing, so the sysctl never held for that interface;
+- an unprivileged account's outbound connection went out over IPv6;
+- sshd answered on `[::]:22` (Ubuntu's `ssh.socket` ignores `ListenAddress 0.0.0.0`) behind an ip6tables INPUT policy of `ACCEPT`, and fail2ban has no IPv6 chain. sshd is key-only with `AllowGroups sudo`, so this was low severity, but it was not the design.
+
+Nothing on the host needs IPv6. The DNS upstreams are IPv4, the NTP pool names resolve over IPv4, and the public hostname has no AAAA record (so certbot's webroot challenge and browsers are unaffected).
+
+**Decision (owner).** IPv6 is off, on every interface, rather than defended in a second family.
+- **First, at runtime:** `disable_ipv6=1` on the public interface. Its address and route went at once; IPv4 and WireGuard were unaffected.
+- **Then, through `roles/networking` (`ipv6_off.yml`):**
+  - cloud-init no longer renders the network config, so it can't restore the provider's address;
+  - the netplan files lose their IPv6 addresses, IPv6 routes and IPv6 link-local addressing, after a one-time copy to `/root/netplan-before-ipv6-off`;
+  - `netplan generate` validates them, and the deploy fails if the generated networkd config for the public interface has no IPv4 or still has any IPv6;
+  - a sysctl names the public interface.
+
+  There is no `netplan apply`: the running state already matched, so the deploy can't cut the connection, and the risk moves to the next reboot, which is checked for IPv4 first.
+- **Security check 38:** no global IPv6 address and no IPv6 default route on any interface, and `disable_ipv6=1` on the public interface. Read from the kernel, not the config.
+
+**Consequences.**
+- The ip6tables rules (air-gap, `LAMWARE-GUEST-IN`, the pipeline's egress) stay. They are what holds if IPv6 ever comes back before check 38 notices.
+- fail2ban's IPv4-only coverage no longer matters for SSH, because there's no IPv6 to reach it on.
+
+**Rollback.**
+- restore `/root/netplan-before-ipv6-off/*` to `/etc/netplan/`;
+- delete `/etc/cloud/cloud.cfg.d/99-lamware-network-config.cfg` and `/etc/sysctl.d/60-lamware-ipv6-off.conf`;
+- `netplan generate`, set `disable_ipv6` back to `0` on the interface, and `networkctl reconfigure` it.
+
 ## ADR-021: Hostile files are interpreted only inside a sandbox; agent tools are brokered by the orchestrator and executed in one
 
 **Status:** Live (2026-10-03) — PR #673 deployed and merged (5dda856); on the host each .NET tool call ran in a sandbox container (~0.45 s per call) with memory/pids limits enforced (cgroup controllers delegated to `pipeline`)
