@@ -312,3 +312,22 @@ def test_a_routed_sample_promotes_before_its_copy_exists(report_dir, tmp_path, d
     rp.write_text(json.dumps(report))
     r = _promote(report_dir, tmp_path, dry_run=dry_run)
     assert r.dest.name.startswith("formbook_")
+
+
+# ADR-031 phase 3: a promoted copy is never group-writable, whatever the source had.
+def _mode(p):
+    import stat as _st
+    return _st.S_IMODE(os.lstat(p).st_mode)
+
+
+def test_promote_masks_group_write_from_files_and_directories(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    os.chmod(src, 0o770)
+    f = src / "a.bin"
+    f.write_bytes(b"x")
+    os.chmod(f, 0o660)
+    dst = tmp_path / "dst"
+    P._copy_tree_no_links(src, dst)
+    assert _mode(dst) & 0o020 == 0
+    assert _mode(dst / "a.bin") & 0o020 == 0

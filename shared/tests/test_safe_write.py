@@ -117,3 +117,31 @@ def test_new_dirs_still_inherit_setgid_from_a_setgid_root(tmp_path):
         pytest.skip("this filesystem does not keep setgid on directories")
     safe_write.write_text(tmp_path / "llm_audit" / "a.json", "{}", root=tmp_path)
     assert (tmp_path / "llm_audit").stat().st_mode & _stat.S_ISGID
+
+
+# ADR-031 phase 3: report directories are never group-writable, whatever the umask.
+def _mode(p):
+    import stat as _st
+    return _st.S_IMODE(os.lstat(p).st_mode)
+
+
+def test_safe_write_makes_directories_without_group_write_even_under_umask_002(tmp_path):
+    old = os.umask(0o002)
+    try:
+        safe_write.write_bytes(tmp_path / "r" / "llm_audit" / "x.json", b"{}", root=tmp_path)
+    finally:
+        os.umask(old)
+    for d in (tmp_path / "r", tmp_path / "r" / "llm_audit"):
+        assert _mode(d) & 0o020 == 0, oct(_mode(d))
+    assert _mode(tmp_path / "r" / "llm_audit" / "x.json") & 0o020 == 0
+
+
+def test_safe_write_mkdir_mode_is_0750(tmp_path):
+    old = os.umask(0o002)
+    try:
+        fd = safe_write._open_dir(tmp_path, ("a", "b"), create=True)
+        os.close(fd)
+    finally:
+        os.umask(old)
+    for d in (tmp_path / "a", tmp_path / "a" / "b"):
+        assert _mode(d) & 0o020 == 0, oct(_mode(d))

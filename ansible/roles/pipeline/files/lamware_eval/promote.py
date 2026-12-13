@@ -255,7 +255,7 @@ def _copy_tree_no_links(src: Path, dst: Path) -> int:
     """
     count = 0
     os.makedirs(dst, exist_ok=False)
-    os.chmod(dst, stat.S_IMODE(os.lstat(src).st_mode) & 0o770 | 0o700)
+    os.chmod(dst, stat.S_IMODE(os.lstat(src).st_mode) & 0o750 | 0o700)  # never group-writable (ADR-031 phase 3)
     for entry in sorted(os.scandir(src), key=lambda e: e.name):
         s, d = Path(entry.path), dst / entry.name
         st = os.lstat(s)
@@ -282,7 +282,8 @@ def _copy_file_no_links(src: Path, dst: Path) -> None:
             raise PromotionError(f"refusing hardlinked file in report dir: {src}")
         with open(dst, "xb") as fout:
             shutil.copyfileobj(fin, fout, 1 << 20)
-    os.chmod(dst, stat.S_IMODE(st.st_mode) & 0o660 | 0o600)
+    # Never group-writable, whatever the source had (ADR-031 phase 3).
+    os.chmod(dst, stat.S_IMODE(st.st_mode) & 0o640 | 0o600)
 
 
 # --------------------------------------------------------------------------- rewrite
