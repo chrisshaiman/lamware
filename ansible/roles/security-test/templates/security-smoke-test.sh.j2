@@ -1262,7 +1262,15 @@ echo "[35/35] CONTAINMENT: lamware-results alone lets the API read reports and C
 # - a 0600 file in reports stays unreadable through the group (the ACL mask).
 R_DIR="{{ pipeline_reports_dir | default('/opt/pipeline/reports') }}"
 R_GID=$(getent group lamware-results | cut -d: -f3)
-R_REPORT=$(ls -td "$R_DIR"/*/ 2>/dev/null | while read -r d; do [ -f "$d/report.json" ] && { echo "${d%/}/report.json"; break; }; done)
+# The newest report its owning group can read (dir g+rx, report.json g+r): the
+# property here is "reads what lamware reads". A report closed to the group is a
+# different question (uploads made 2700/0600 reports, #929), not this grant's.
+R_REPORT=$(ls -td "$R_DIR"/*/ 2>/dev/null | while read -r d; do
+    j="${d%/}/report.json"
+    if [ -f "$j" ] && [ -n "$(find "${d%/}" -maxdepth 0 -perm -g+rx)" ] && [ -n "$(find "$j" -perm -g+r)" ]; then
+        echo "$j"; break
+    fi
+done)
 R_PAY=$(find {{ cape_install_dir | default('/opt/CAPEv2') }}/storage/analyses -mindepth 2 -maxdepth 2 -type d \( -name CAPE -o -name files -o -name procdump \) 2>/dev/null | head -1)
 R_PRIV=$(find "$R_DIR" -mindepth 2 -type f -user pipeline -perm 600 2>/dev/null | head -1)
 as_results() { (cd / && setpriv --reuid=lamware-api --regid=lamware-api --groups="$R_GID" -- "$@") 2>/dev/null; }

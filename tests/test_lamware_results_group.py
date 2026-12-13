@@ -114,8 +114,15 @@ def _run35(tmp, *, report_ok=True, pay_ok=True, without_group_reads=False, priv_
     body = out[out.index('echo "[35/35]'):out.index("# Summary + ntfy alert on failure")]
     rep = tmp / "reports" / "r1"
     rep.mkdir(parents=True)
+    os.chmod(rep, 0o750)
     if has_report:
         (rep / "report.json").write_text("{}")
+        os.chmod(rep / "report.json", 0o640)
+    closed = tmp / "reports" / "r0"          # newer, closed to the group: must be passed over
+    closed.mkdir(mode=0o700)
+    (closed / "report.json").write_text("{}")
+    os.chmod(closed / "report.json", 0o600)
+    os.utime(closed, (2_000_000_000, 2_000_000_000))
     priv = rep / "x.log"
     priv.write_text("x")
     os.chmod(priv, 0o600)
@@ -128,6 +135,7 @@ mode=$3; shift 4
 target="${{@: -1}}"
 if [ "$mode" = --clear-groups ]; then {"exit 0" if without_group_reads else "exit 1"}; fi
 case "$target" in
+  */r0/report.json) exit 1 ;;
   */report.json) {"exit 0" if report_ok else "exit 1"} ;;
   */CAPE) {"exit 0" if pay_ok else "exit 1"} ;;
   */x.log) {"exit 0" if priv_readable else "exit 1"} ;;
@@ -137,7 +145,11 @@ exit 1
     (b / "setpriv").write_text(stub)
     (b / "getent").write_text("#!/bin/bash\necho lamware-results:x:990:\n")
     (b / "find").write_text(f'''#!/bin/bash
-case "$*" in *analyses*) echo {tmp}/cape/storage/analyses/7/CAPE ;; *"-perm 600"*) echo {priv} ;; esac
+case "$*" in
+  *analyses*) echo {tmp}/cape/storage/analyses/7/CAPE ;;
+  *"-perm 600"*) echo {priv} ;;
+  *) exec /usr/bin/find "$@" ;;
+esac
 ''')
     for f in b.iterdir():
         f.chmod(0o755)
