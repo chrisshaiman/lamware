@@ -4,6 +4,8 @@
 #   lamware-spool  = lamware-api (uploads) + pipeline (consumes)
 #   lamware-feeder = lamware-api + auto-feeder (control/PAUSE, feeder state, its log)
 #   lamware-seen   = auto-feeder + pipeline (the shared seen-hash file)
+#   lamware-results = lamware-api, reading what the pipeline and CAPE wrote
+#                     (ADR-031 phase 3: reports, CAPE analyses, /opt/pipeline traversal)
 # Included by every role that regroups one of those paths (pipeline, api,
 # auto-feeder, sample-feeder), before it does, so a single-role deploy never
 # regroups a path ahead of its members. Add-before-remove: membership of
@@ -14,7 +16,7 @@
   ansible.builtin.group:
     name: "{{ item }}"
     system: true
-  loop: [lamware-spool, lamware-feeder, lamware-seen]
+  loop: [lamware-spool, lamware-feeder, lamware-seen, lamware-results]
 
 - name: Look up which service accounts exist yet
   ansible.builtin.getent:
@@ -33,7 +35,7 @@
   when: item.key in ansible_facts.getent_passwd
   vars:
     pipeline_flow_group_members:
-      lamware-api: [lamware-spool, lamware-feeder]
+      lamware-api: [lamware-spool, lamware-feeder, lamware-results]
       pipeline: [lamware-spool, lamware-seen]
       auto-feeder: [lamware-feeder, lamware-seen]
 
@@ -47,7 +49,7 @@
     pid=$(systemctl show -p MainPID --value lamware-api.service)
     if [ -z "$pid" ] || [ "$pid" = 0 ]; then echo not-running; exit 0; fi
     have=" $(awk '/^Groups:/{for(i=2;i<=NF;i++) printf "%s ", $i}' /proc/"$pid"/status)"
-    for g in lamware-spool lamware-feeder; do
+    for g in lamware-spool lamware-feeder lamware-results; do
       gid=$(getent group "$g" | cut -d: -f3)
       case "$have" in *" $gid "*) ;; *) echo missing; exit 0 ;; esac
     done

@@ -353,7 +353,7 @@
     name: lamware-api
     system: true
     group: lamware-api
-    groups: [lamware, lamware-spool, lamware-feeder]
+    groups: [lamware, lamware-spool, lamware-feeder, lamware-results]
     append: true
     shell: /usr/sbin/nologin
     home: /opt/lamware-api
@@ -740,6 +740,43 @@
     chdir: /
   register: _pipeline_group_write_archives
   changed_when: _pipeline_group_write_archives.stdout | length > 0
+
+# ADR-031 phase 3, step 2: the API reads reports through lamware-results, its own
+# read-only group. Added beside lamware's access (the API keeps lamware until step 3).
+- name: Let the API's results group traverse /opt/pipeline
+  ansible.posix.acl:
+    path: "{{ pipeline_install_dir }}"
+    entity: lamware-results
+    etype: group
+    permissions: x
+    follow: false
+    state: present
+
+# As pipeline, the owner of the tree: root walking it could be pointed at another
+# file by a link swapped in mid-walk. -n keeps each entry's mask at the entry's own
+# group bits, so lamware-results reads exactly what lamware reads: a 0600 file stays
+# unreadable (without -n, setfacl would raise the mask and open it). The default
+# entry makes new reports inherit the grant; new files still get no group write.
+- name: Grant the results group read of reports (as their owner)
+  become: true
+  become_user: pipeline
+  ansible.builtin.shell: |
+    set -euo pipefail
+    R={{ pipeline_reports_dir }}
+    count() { getfacl -R -P -p "$R" 2>/dev/null | grep -c "^${1}group:lamware-results:" || true; }
+    a0=$(count ""); d0=$(count "default:")
+    find "$R" \( -type d ! -readable -prune \) -o \
+        \( -user pipeline \( -type d -o -type f \) -exec setfacl -n -m g:lamware-results:rX {} + \)
+    find "$R" \( -type d ! -readable -prune \) -o \
+        \( -user pipeline -type d -exec setfacl -n -m d:g:lamware-results:rX {} + \)
+    a1=$(count ""); d1=$(count "default:")
+    echo "access entries $a0->$a1, default entries $d0->$d1"
+    if [ "$a0" != "$a1" ] || [ "$d0" != "$d1" ]; then echo CHANGED; fi
+  args:
+    executable: /bin/bash
+    chdir: /
+  register: _pipeline_results_acl
+  changed_when: "'CHANGED' in _pipeline_results_acl.stdout_lines"
 
 - name: Create the eval corpus directory (written by lamware_eval at runtime)
   # It used to be created on first use, under a pipeline-owned /opt/pipeline.
