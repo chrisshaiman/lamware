@@ -1923,7 +1923,7 @@ Revert and redeploy `litellm` and `api`. Keys left in LiteLLM's database stay va
 
 ## ADR-031: The `lamware` group is narrowed in measured phases, starting with cape
 
-**Status:** Accepted (2026-11-17, owner). Phase 0 done (2026-11-20); phase 1 deployed 2026-11-22; phase 2 deployed 2026-11-28.
+**Status:** Accepted (2026-11-17, owner). Phase 0 done (2026-11-20); phase 1 deployed 2026-11-22; phase 2 deployed 2026-11-28; phase 3 decided 2026-12-05 (owner); step 1 deployed 2026-12-13 (#927).
 **Refs:** ADR-025 (root-owned code), ADR-030 (one key per caller), #850, #854 (both exposures through this group)
 
 ### Context
@@ -2025,6 +2025,49 @@ fatrace ran for 3.8 days (95 hourly snapshots), recording every non-root open, r
   - each flow path is open to its members and refused to the other service accounts and cape;
   - the members passing is the probe's control;
   - the running API holds both of its groups.
+
+### Phase 3 decision (2026-12-05, owner): `lamware` becomes the pipeline's read group
+
+**What the group still carries,** from the roles (`git grep`) and the host on 2026-12-05:
+
+- **Members:** `pipeline`, `lamware-api`, `auto-feeder`, through `SupplementaryGroups=lamware` on six units. No sudoers or polkit rule names the group.
+- **About 150 grants in 18 roles,** nearly all read access for the pipeline: the analysis tools' code, rules, symbols and build contexts, its own tree, and CAPE's storage through the `group:lamware:r-x` ACL.
+- **`lamware-api` reads through it:**
+  - `/opt/pipeline` (traversal, `root:lamware 2750`);
+  - `/opt/pipeline/reports` (`pipeline:lamware 2750`);
+  - `/opt/CAPEv2/storage/analyses` (the ACL).
+
+  Its other paths have their own groups since phase 2.
+- **`auto-feeder` reads through it:** `/opt/pipeline` (traversal, to reach PAUSE and the reports). Its own state uses phase 2's groups.
+- **Group write nobody needs:** the group carries write access as well as read. As measured on 2026-12-05:
+  - 18 reports created before 2026-11-27 have group-writable directories and files (`2770`/`0660`); later reports don't;
+  - `/opt/pipeline/eval-corpus` has 522 group-writable entries, but the directory itself is `pipeline:pipeline 2700`, so no other account can reach them. Removing their group write is tidying, not a fix.
+
+  So the API, or the auto-feeder, could alter files in those 18 reports, which the pipeline and its tools read again.
+
+**Decision:**
+
+- **`lamware` stays, with `pipeline` as its only member.** It becomes the one flow "things the pipeline reads". Deleting the group would rewrite about 150 grants and change no reader, so its name stays.
+- **The API gets a read-only results group,** `lamware-results`: `pipeline` writes, `lamware-api` reads. It covers the reports tree and CAPE's analyses (an ACL entry beside `lamware`'s), and gives traversal of `/opt/pipeline` through an ACL entry.
+- **`lamware-api` and `auto-feeder` leave `lamware`.** Each traversal they still need is granted first, as its own ACL entry on `/opt/pipeline`.
+- **No group gets write access to anything the pipeline reads back,** except where a writer is named in the flow table above.
+
+**Steps,** each one PR, verified on the host:
+
+1. **Remove group write from the reports tree,** and from `eval-corpus` as tidying.
+   - It is enforced by the pipeline role on every deploy, as the owner (`pipeline`), not by a one-off `chmod`.
+   - A security check fails on any group-writable entry in either tree.
+   - The two writers that relied on umask set modes explicitly: `safe_write` creates directories `0750`, and promotion masks copies to `0640`.
+   - No reader changes: the pipeline already makes new reports `2750`/`0640`.
+   - **Done 2026-12-13 (#927).** The cleanup removed group write from 1,808 entries, plus 323 inside a root-only archive. Check 34 passes across 21 reports and the eval corpus.
+2. **Add `lamware-results` and its ACL entries, and give `lamware-api` membership.** Add only: the API keeps `lamware` until step 3. Restart the API when `/proc` shows it lacks the new group (as phase 2 did).
+3. **Remove the API and the auto-feeder from `lamware`,** one service at a time:
+   - first as a systemd override that drops the group;
+   - then the use-case check against its baseline, an upload through the web path (it runs under the spool unit), and the API's report and CAPE pages;
+   - only then the membership change and the `SupplementaryGroups=` lines, followed by a restart of the service and of the lingering `user@<uid>`.
+   - Check 28 extends to: `lamware`'s members are `pipeline` only, and no running API or feeder process carries the group.
+
+**Rollback:** re-add the membership and `SupplementaryGroups=lamware` and restart the service. Step 1 needs none: group write on those paths had no user.
 
 ### Rollback
 
