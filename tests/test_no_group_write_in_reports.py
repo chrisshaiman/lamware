@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """ADR-031 phase 3, step 1: nothing in the reports tree or the eval corpus is
 group-writable, because the group's other members are not writers there.
+Promotion's modes are tested in pipeline/tests (it needs lamware_pipeline, which
+the top-level CI job does not install).
 
-Behavioural where possible: safe_write and promote are called and the modes they
+Behavioural where possible: safe_write is called and the modes they
 leave are read back; the deploy task's find runs against a real tree; check 34 runs
 against a fake one.
 """
@@ -20,7 +22,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = ROOT / "ansible/roles"
 sys.path.insert(0, str(ROOT / "shared"))
-sys.path.insert(0, str(ROLES / "pipeline/files"))
 
 
 def _mode(p: Path) -> int:
@@ -49,20 +50,6 @@ def test_safe_write_mkdir_mode_is_0750(tmp_path):
         os.umask(old)
     for d in (tmp_path / "a", tmp_path / "a" / "b"):
         assert _mode(d) & stat.S_IWGRP == 0, oct(_mode(d))
-
-
-def test_promote_masks_group_write_from_files_and_directories(tmp_path):
-    from lamware_eval import promote
-    src = tmp_path / "src"
-    src.mkdir()
-    os.chmod(src, 0o770)
-    f = src / "a.bin"
-    f.write_bytes(b"x")
-    os.chmod(f, 0o660)
-    dst = tmp_path / "dst"
-    promote._copy_tree_no_links(src, dst)
-    assert _mode(dst) & stat.S_IWGRP == 0
-    assert _mode(dst / "a.bin") & stat.S_IWGRP == 0
 
 
 def _task():
