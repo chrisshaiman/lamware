@@ -68,7 +68,7 @@
 # nobody can reach after a reboot (#563): fail the deploy instead.
 - name: Check the generated config keeps IPv4 and has no IPv6
   ansible.builtin.shell: |
-    set -eu
+    set -euo pipefail
     iface="{{ ansible_default_ipv4.interface | mandatory }}"
     f="/run/systemd/network/10-netplan-$iface.network"
     [ -f "$f" ] || { echo "no generated config for $iface ($f)"; exit 1; }
