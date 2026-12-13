@@ -109,9 +109,15 @@ def result_line(report: dict | None) -> str:
         sec = report.get(section)
         u = sec.get("usage") if isinstance(sec, dict) else None
         return u if isinstance(u, dict) else {}
+    # LiteLLM's recorded cost of the run (run-pipeline's llm_cost, ADR-037): what
+    # the budget counts when it accounts for every call (#934).
+    lc = report.get("llm_cost")
+    keep = ("source", "usd", "calls", "resolved", "complete")
+    llm_cost = {k: lc[k] for k in keep if k in lc} if isinstance(lc, dict) else None
     return json.dumps({"report": str(report.get("task_id") or ""),
                        "interpretation_usage": usage("llm_interpretation"),
-                       "summary_usage": usage("executive_summary")})
+                       "summary_usage": usage("executive_summary"),
+                       "llm_cost": llm_cost})
 
 
 def main(argv: list[str]) -> int:

@@ -13,6 +13,7 @@ are taken out of the rendered template with ast.
 """
 import ast
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +28,8 @@ ROLE = ROOT / "ansible/roles/auto-feeder"
 USAGE = {"input_tokens": 100_000, "output_tokens": 10_000,
          "cache_creation_input_tokens": 2_000, "cache_read_input_tokens": 50_000}
 SUMMARY = {"input_tokens": 20_000, "output_tokens": 4_000}
+LLM_COST = {"source": "litellm", "usd": 0.017831, "calls": 8, "resolved": 8,
+            "unresolved_call_ids": [], "stages_without_call_ids": [], "complete": True}
 
 
 def _helper(tmp: Path, *, rc=0, write_report=True, decoy=True):
@@ -41,7 +44,8 @@ if {write_report!r}:
     os.makedirs(d)
     json.dump({{"task_id": "abc123", "sample": sys.argv[1],
                "llm_interpretation": {{"usage": {json.dumps(USAGE)}}},
-               "executive_summary": {{"usage": {json.dumps(SUMMARY)}}}}}, open(os.path.join(d, "report.json"), "w"))
+               "executive_summary": {{"usage": {json.dumps(SUMMARY)}}},
+               "llm_cost": {json.dumps(LLM_COST).replace("true", "True")}}}, open(os.path.join(d, "report.json"), "w"))
 if {decoy!r}:
     time.sleep(0.05)   # newer than ours: "newest report" would pick it
     d = os.path.join({str(reports)!r}, "zzz999")
@@ -68,6 +72,8 @@ def test_the_result_line_is_this_runs_report_not_the_newest(tmp_path):
     res = json.loads(lines[0])
     assert res["report"] == "abc123"
     assert res["interpretation_usage"] == USAGE and res["summary_usage"] == SUMMARY
+    # only the fields the budget needs from llm_cost, not the call-id lists
+    assert res["llm_cost"] == {k: LLM_COST[k] for k in ("source", "usd", "calls", "resolved", "complete")}
     assert b"pipeline chatter on stdout" in r.stderr     # run-pipeline's output still reaches the journal
 
 
@@ -94,9 +100,11 @@ def _rendered_feeder() -> str:
 
 def _feeder() -> dict:
     tree = ast.parse(_rendered_feeder())
-    body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("parse_result", "estimate_cost")]
-    assert len(body) == 2
-    ns = {"json": json}
+    body = [n for n in tree.body
+            if (isinstance(n, ast.FunctionDef) and n.name in ("parse_result", "recorded_cost", "estimate_cost"))
+            or (isinstance(n, ast.Assign) and {getattr(t, "id", "") for t in n.targets} == {"RECORDED_COST_LIMIT"})]
+    assert len(body) == 4
+    ns = {"json": json, "math": math}
     exec(compile(ast.Module(body=body, type_ignores=[]), "auto-feeder", "exec"), ns)  # noqa: S102
     return ns
 
@@ -110,6 +118,27 @@ def _old_arithmetic(u, s):
     cost += u["cache_creation_input_tokens"] * 3.75 / 1e6 + u["cache_read_input_tokens"] * 0.30 / 1e6
     cost += s["input_tokens"] * 0.25 / 1e6 + s["output_tokens"] * 1.25 / 1e6
     return cost
+
+
+def _res(llm_cost):
+    return {"report": "abc123", "interpretation_usage": USAGE, "summary_usage": SUMMARY, "llm_cost": llm_cost}
+
+
+def test_a_complete_litellm_record_is_what_the_budget_counts():
+    """#934: a Haiku run counted $0.33 by the flat estimate against $0.018 recorded."""
+    assert F["estimate_cost"](_res(LLM_COST)) == pytest.approx(0.017831)
+    assert F["estimate_cost"](_res({**LLM_COST, "usd": 0})) == 0.0          # a local run costs nothing
+
+
+@pytest.mark.parametrize("bad", [
+    None, "x", {}, {**LLM_COST, "complete": False}, {**LLM_COST, "source": "rate-table"},
+    {**LLM_COST, "usd": -1}, {**LLM_COST, "usd": float("nan")}, {**LLM_COST, "usd": float("inf")},
+    {**LLM_COST, "usd": True}, {**LLM_COST, "usd": "0.01"}, {**LLM_COST, "usd": 10_000},
+    {**LLM_COST, "complete": "true"},
+])
+def test_a_doubtful_record_falls_back_to_the_estimate(bad):
+    """Under-counting is the dangerous direction for a cap: never trust a doubtful record."""
+    assert F["estimate_cost"](_res(bad)) == pytest.approx(_old_arithmetic(USAGE, SUMMARY))
 
 
 def test_the_budget_arithmetic_is_unchanged(tmp_path):

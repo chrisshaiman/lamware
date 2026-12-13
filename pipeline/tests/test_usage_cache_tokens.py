@@ -20,6 +20,7 @@ import ast
 import importlib.util
 import io
 import json
+import math
 import sys
 import types
 from pathlib import Path
@@ -389,11 +390,11 @@ def _feeder_estimate_cost():
     The template has Jinja elsewhere; this function has none, so it is compiled
     from the parsed source rather than rendered."""
     src = FEEDER_T.read_text(encoding="utf-8")
-    start = src.index("def estimate_cost(")
+    start = src.index("RECORDED_COST_LIMIT = ")   # recorded_cost (#934) precedes it
     end = src.index("\n# ---", start)
     fn_src = src[start:end]
     ast.parse(fn_src)
-    ns: dict = {"json": json, "Path": Path}
+    ns: dict = {"json": json, "Path": Path, "math": math}
     exec(compile(fn_src, "<estimate_cost>", "exec"), ns)  # noqa: S102
     return ns["estimate_cost"]
 

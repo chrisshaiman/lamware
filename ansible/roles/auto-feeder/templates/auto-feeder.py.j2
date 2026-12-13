@@ -24,6 +24,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -417,13 +418,43 @@ def parse_result(stdout: bytes | None) -> dict | None:
     return None
 
 
+# db_ingest's ceiling for a recorded cost (analyses.llm_cost_usd is numeric(8,4)).
+RECORDED_COST_LIMIT = 10_000
+
+
+def recorded_cost(result: dict | None) -> float | None:
+    """LiteLLM's recorded cost of the run, when it can be trusted (#934).
+
+    The same rule db_ingest applies (ADR-037): from LiteLLM, complete (every call
+    resolved), and a finite non-negative number below db_ingest's ceiling. Anything
+    else is None, and the caller estimates instead: under-counting is the
+    dangerous direction for a spend cap, so a doubtful record is never used.
+    """
+    rec = result.get("llm_cost") if isinstance(result, dict) else None
+    if not isinstance(rec, dict) or rec.get("source") != "litellm" or rec.get("complete") is not True:
+        return None
+    usd = rec.get("usd")
+    if isinstance(usd, bool) or not isinstance(usd, (int, float)):
+        return None
+    if not (math.isfinite(usd) and 0 <= usd < RECORDED_COST_LIMIT):
+        return None
+    return float(usd)
+
+
 def estimate_cost(result: dict | None) -> float:
-    """Estimate a run's LLM cost from the submit helper's result line.
+    """A run's LLM cost from the submit helper's result line.
+
+    LiteLLM's recorded cost when it is complete (#934): the estimate below prices
+    every token at Sonnet rates, so a Haiku run counted $0.33 against a recorded
+    $0.018, and a costlier model would be under-counted.
 
     The helper (running as pipeline) found this run's own report and passed the
     usage blocks this reads; the feeder no longer reads the reports tree (it has
     left the lamware group, ADR-031 phase 3). No result: the conservative default.
     """
+    recorded = recorded_cost(result)
+    if recorded is not None:
+        return recorded
     try:
         if not isinstance(result, dict) or not result.get("report"):
             return 0.50
@@ -541,6 +572,10 @@ def run_cycle() -> None:
         result = parse_result(pipe_result.stdout)
         if not (result or {}).get("report"):
             log.warning("No report found for this run; counting the conservative default cost")
+        elif recorded_cost(result) is None:
+            log.warning(f"LiteLLM's recorded cost is missing or incomplete for {result.get('report')} "
+                        f"({(result.get('llm_cost') or {}).get('resolved', 0)}/"
+                        f"{(result.get('llm_cost') or {}).get('calls', 0)} calls); estimating at flat rates")
         cost = estimate_cost(result)
         state["today_cost_usd"] += cost
         log.info(f"Pipeline complete. Estimated cost: ${cost:.2f} "
