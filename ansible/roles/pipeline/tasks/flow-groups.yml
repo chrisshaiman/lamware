@@ -76,14 +76,52 @@
   loop_control:
     label: "{{ item.path | basename }}"
 
-- name: Remove the API from lamware (ADR-031 phase 3)
+# The auto-feeder leaves lamware too. What it still reached through the group,
+# granted first (measured 2026-12-13): traversal of /opt/pipeline, for PAUSE in the
+# control directory (its own flow, lamware-feeder), and the ntfy module it imports
+# (root-owned code; a user ACL, as its ntfy secrets file already has). Its budget no
+# longer reads reports: the submit helper returns the run's usage. Root sets both
+# ACLs: both trees are root's, so no other account can redirect the walk.
+- name: Let the feeder flow group traverse /opt/pipeline
+  ansible.posix.acl:
+    path: "{{ pipeline_install_dir | default('/opt/pipeline') }}"
+    entity: lamware-feeder
+    etype: group
+    permissions: x
+    follow: false
+    state: present
+
+- name: Check for the ntfy module directory
+  ansible.builtin.stat:
+    path: "{{ ntfy_install_dir | default('/opt/ntfy-alerts') }}"
+    follow: false
+  register: pipeline_flow_ntfy_dir
+
+- name: Let the auto-feeder read the ntfy module (and inherit it into new files)
+  ansible.posix.acl:
+    path: "{{ ntfy_install_dir | default('/opt/ntfy-alerts') }}"
+    entity: auto-feeder
+    etype: user
+    permissions: rX
+    recursive: true
+    default: "{{ item }}"
+    follow: false
+    state: present
+  loop: [false, true]
+  when:
+    - pipeline_flow_ntfy_dir.stat.isdir | default(false)
+    - "'auto-feeder' in ansible_facts.getent_passwd"
+
+- name: Remove the API and the auto-feeder from lamware (ADR-031 phase 3)
   ansible.builtin.shell: |
     set -o pipefail
-    if id -nG lamware-api 2>/dev/null | tr ' ' '\n' | grep -qx lamware; then
-      gpasswd -d lamware-api lamware >/dev/null && echo removed
-    else
-      echo absent
-    fi
+    for u in lamware-api auto-feeder; do
+      if id -nG "$u" 2>/dev/null | tr ' ' '\n' | grep -qx lamware; then
+        gpasswd -d "$u" lamware >/dev/null && echo "removed $u"
+      else
+        echo "absent $u"
+      fi
+    done
   args:
     executable: /bin/bash
   register: pipeline_flow_api_left

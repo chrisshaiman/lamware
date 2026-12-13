@@ -13,7 +13,6 @@ Wants=network-online.target
 Type=oneshot
 User={{ auto_feeder_user }}
 Group={{ auto_feeder_user }}
-SupplementaryGroups=lamware
 WorkingDirectory=/tmp
 Environment=HOME=/home/{{ auto_feeder_user }}
 ExecStart=/bin/bash -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); exec /usr/bin/python3 {{ auto_feeder_install_dir }}/auto-feeder.py'

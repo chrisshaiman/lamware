@@ -17,7 +17,7 @@
     shell: /usr/sbin/nologin
     home: "/home/{{ auto_feeder_user }}"
     create_home: true
-    groups: [lamware, lamware-feeder, lamware-seen]
+    groups: [lamware-feeder, lamware-seen]
     append: true
 
 # Installed before the sudoers rule that names it, so the rule never points at a

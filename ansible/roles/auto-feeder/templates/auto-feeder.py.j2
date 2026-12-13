@@ -406,14 +406,28 @@ def select_sample(samples: list[dict], seen: set) -> dict | None:
 # Cost estimation
 # ---------------------------------------------------------------------------
 
-def estimate_cost(report_path: Path) -> float:
-    """Extract or estimate LLM API cost from a pipeline report."""
+def parse_result(stdout: bytes | None) -> dict | None:
+    """The submit helper's result: the last stdout line that parses as a JSON object."""
+    for line in reversed((stdout or b"").decode("utf-8", "replace").splitlines()):
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        return obj if isinstance(obj, dict) else None
+    return None
+
+
+def estimate_cost(result: dict | None) -> float:
+    """Estimate a run's LLM cost from the submit helper's result line.
+
+    The helper (running as pipeline) found this run's own report and passed the
+    usage blocks this reads; the feeder no longer reads the reports tree (it has
+    left the lamware group, ADR-031 phase 3). No result: the conservative default.
+    """
     try:
-        with open(report_path) as f:
-            report = json.load(f)
-        # Check for explicit cost in LLM interpretation
-        interp = report.get("llm_interpretation", {})
-        usage = interp.get("usage", {})
+        if not isinstance(result, dict) or not result.get("report"):
+            return 0.50
+        usage = result.get("interpretation_usage") or {}
         if "total_cost" in usage:
             return float(usage["total_cost"])
         # Estimate from token counts
@@ -427,8 +441,7 @@ def estimate_cost(report_path: Path) -> float:
         cost += (usage.get("cache_creation_input_tokens", 0) or 0) * 3.75 / 1_000_000
         cost += (usage.get("cache_read_input_tokens", 0) or 0) * 0.30 / 1_000_000
         # Add summary cost estimate (Haiku ~$0.25/M input, $1.25/M output)
-        summary = report.get("executive_summary", {})
-        s_usage = summary.get("usage", {})
+        s_usage = result.get("summary_usage") or {}
         cost += (s_usage.get("input_tokens", 0) * 0.25 / 1_000_000)
         cost += (s_usage.get("output_tokens", 0) * 1.25 / 1_000_000)
         return cost if cost > 0 else 0.50  # default estimate if no usage data
@@ -505,10 +518,12 @@ def run_cycle() -> None:
         log.info(f"Starting pipeline for {extracted_name}...")
         # The sample goes on stdin: it is never written where another account
         # could read or swap it (it used to be a 0644 file in the shared /tmp).
+        # stdout is the helper's one result line; the pipeline's own output is on
+        # stderr, which goes to the journal as before.
         pipe_result = subprocess.run(
             submit_argv(extracted_name, sample.get("signature")),
             input=content,
-            capture_output=False,
+            stdout=subprocess.PIPE,
             timeout=3600,
             cwd="/tmp",
         )
@@ -522,16 +537,14 @@ def run_cycle() -> None:
         state["today_samples"] += 1
         state["total_samples"] += 1
 
-        # Estimate cost from report
-        report_dirs = sorted(Path("/opt/pipeline/reports").iterdir(),
-                             key=lambda p: p.stat().st_mtime, reverse=True)
-        if report_dirs:
-            report_path = report_dirs[0] / "report.json"
-            if report_path.exists():
-                cost = estimate_cost(report_path)
-                state["today_cost_usd"] += cost
-                log.info(f"Pipeline complete. Estimated cost: ${cost:.2f} "
-                         f"(daily total: ${state['today_cost_usd']:.2f}/${DAILY_BUDGET})")
+        # Cost from this run's own report, via the helper's result line.
+        result = parse_result(pipe_result.stdout)
+        if not (result or {}).get("report"):
+            log.warning("No report found for this run; counting the conservative default cost")
+        cost = estimate_cost(result)
+        state["today_cost_usd"] += cost
+        log.info(f"Pipeline complete. Estimated cost: ${cost:.2f} "
+                 f"(daily total: ${state['today_cost_usd']:.2f}/${DAILY_BUDGET})")
 
         log.info(f"Success: {sample['signature']} — "
                  f"samples today: {state['today_samples']}, "

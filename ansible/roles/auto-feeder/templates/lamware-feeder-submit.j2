@@ -21,7 +21,15 @@ in the feeder itself (#357). Here the boundary is the receiving side:
 
 Runs as the pipeline user (sudo's target). Exit codes: run-pipeline's own, or 2
 for a refused request.
+
+Its stdout is one JSON line, the run's result: the report it produced and the
+usage the feeder's daily budget counts. run-pipeline's own output goes to stderr.
+The feeder used to read the newest report.json itself, through the lamware group;
+it has left that group (ADR-031 phase 3), and "newest" could have been another
+run's. The report is found by its `sample` field, which is this run's private copy
+in a fresh mkdtemp directory, so no other run can match it.
 """
+import json
 import os
 import re
 import shutil
@@ -29,8 +37,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 RUN_PIPELINE = "{{ sample_feeder_pipeline_cmd | default('/usr/local/bin/run-pipeline') }}"
+REPORTS_DIR = "{{ pipeline_reports_dir | default('/opt/pipeline/reports') }}"
 MAX_BYTES = {{ auto_feeder_max_sample_size_bytes }}
 NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]{0,199}", re.ASCII)
 FAMILY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\- ]{0,63}", re.ASCII)
@@ -66,6 +76,44 @@ def read_sample() -> bytes:
     return data
 
 
+def find_report(sample_path: str, since: float) -> dict | None:
+    """The report run-pipeline wrote for this sample: the one whose `sample` is ours.
+
+    Only directories changed since the run started are opened. A link is never
+    followed (O_NOFOLLOW): the reports tree is the pipeline's own, but the report
+    was shaped by a sample.
+    """
+    try:
+        entries = [e for e in os.scandir(REPORTS_DIR)
+                   if e.is_dir(follow_symlinks=False) and e.stat(follow_symlinks=False).st_mtime >= since]
+    except OSError:
+        return None
+    for e in sorted(entries, key=lambda x: x.stat(follow_symlinks=False).st_mtime, reverse=True):
+        try:
+            fd = os.open(os.path.join(e.path, "report.json"), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            with os.fdopen(fd) as f:
+                report = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(report, dict) and report.get("sample") == sample_path:
+            return report
+    return None
+
+
+def result_line(report: dict | None) -> str:
+    """The fields the feeder's budget reads, and nothing else from the report."""
+    if report is None:
+        return json.dumps({"report": None})
+
+    def usage(section: str) -> dict:
+        sec = report.get(section)
+        u = sec.get("usage") if isinstance(sec, dict) else None
+        return u if isinstance(u, dict) else {}
+    return json.dumps({"report": str(report.get("task_id") or ""),
+                       "interpretation_usage": usage("llm_interpretation"),
+                       "summary_usage": usage("executive_summary")})
+
+
 def main(argv: list[str]) -> int:
     name, family = parse(argv)
     data = read_sample()
@@ -86,8 +134,12 @@ def main(argv: list[str]) -> int:
         cmd = [RUN_PIPELINE, path, "--filename", name]
         if family:
             cmd += ["--bazaar-family", family]
-        child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
-        return child.wait()
+        started = time.time() - 2      # mtime granularity
+        # run-pipeline's output to stderr: stdout carries only the result line.
+        child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=sys.stderr.fileno())
+        rc = child.wait()
+        print(result_line(find_report(path, started) if rc == 0 else None), flush=True)
+        return rc
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 

@@ -1317,22 +1317,22 @@ fi
 # -------------------------------------------------------------------------
 # lamware is the pipeline's read group: the API has left it (ADR-031 phase 3)
 # -------------------------------------------------------------------------
-echo "[37/37] CONTAINMENT: lamware's members are the expected ones, and no API process holds it..."
+echo "[37/37] CONTAINMENT: lamware is the pipeline's alone, and no API or feeder process holds it..."
 # A process keeps a group it started with after its user leaves that group, so the
 # membership alone proves nothing: every process of the API's user is read from
 # /proc (as root; hidepid hides them from others). Blind if there is none.
-L_WANT="{{ lamware_group_members | default(['auto-feeder', 'pipeline']) | sort | join(',') }}"
+L_WANT="{{ lamware_group_members | default(['pipeline']) | sort | join(',') }}"
 L_HAVE=$(getent group lamware | cut -d: -f4 | tr ',' '\n' | grep -v '^$' | sort | paste -sd, -)
 L_GID=$(getent group lamware | cut -d: -f3)
 L_API_UID=$(id -u lamware-api 2>/dev/null)
+L_FEED_UID=$(id -u auto-feeder 2>/dev/null)
 L_BAD=""; L_N=0
 [ "$L_HAVE" = "$L_WANT" ] || L_BAD="$L_BAD members=[$L_HAVE]-want-[$L_WANT]"
 for st in "${L_PROC:-/proc}"/[0-9]*/status; do
     uid=$(awk '/^Uid:/{print $2}' "$st" 2>/dev/null)
-    [ "$uid" = "$L_API_UID" ] || continue
-    L_N=$((L_N + 1))
+    case "$uid" in "$L_API_UID") who=api; L_N=$((L_N + 1)) ;; "$L_FEED_UID") who=feeder ;; *) continue ;; esac
     if awk -v g="$L_GID" '/^Groups:/{for(i=2;i<=NF;i++) if($i==g) f=1} END{exit !f}' "$st" 2>/dev/null; then
-        L_BAD="$L_BAD api-pid-$(basename "$(dirname "$st")")-holds-lamware"
+        L_BAD="$L_BAD $who-pid-$(basename "$(dirname "$st")")-holds-lamware"
     fi
 done
 if [ -z "$L_API_UID" ] || [ "$L_N" -eq 0 ]; then
@@ -1340,7 +1340,7 @@ if [ -z "$L_API_UID" ] || [ "$L_N" -eq 0 ]; then
 elif [ -n "$L_BAD" ]; then
     fail "lamware:$L_BAD"
 else
-    pass "lamware: members [$L_HAVE]; none of the API's $L_N process(es) holds it"
+    pass "lamware: members [$L_HAVE]; none of the API's $L_N process(es), nor any feeder process, holds it"
 fi
 
 # -------------------------------------------------------------------------
