@@ -169,8 +169,8 @@ def test_the_move_carries_the_digest_output_over_once(tmp_path):
 
     script = jinja2.Template(_task("Move the digest's output files to the data directory")
                              ["ansible.builtin.shell"]).render(
-        ntfy_install_dir=str(code), ntfy_data_dir=str(data), ntfy_user=getpass.getuser())
-    script = script.replace("-g lamware", f"-g {grp.getgrgid(os.getgid()).gr_name}")
+        ntfy_install_dir=str(code), ntfy_data_dir=str(data), ntfy_user=getpass.getuser(),
+        ntfy_digest_reader_group=grp.getgrgid(os.getgid()).gr_name)
 
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "moved 3"

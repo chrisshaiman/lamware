@@ -107,11 +107,14 @@ SMOKE = (ROLES / "security-test/templates/security-smoke-test.sh.j2").read_text(
 
 
 def _run35(tmp, *, report_ok=True, pay_ok=True, without_group_reads=False, priv_readable=False,
-           has_report=True):
+           has_report=True, digest_ok=True):
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
-    out = env.from_string(SMOKE).render(pipeline_reports_dir=str(tmp / "reports"), cape_install_dir=str(tmp / "cape"))
-    body = out[out.index('echo "[35/36]'):out.index('echo "[36/36]')]
+    out = env.from_string(SMOKE).render(pipeline_reports_dir=str(tmp / "reports"), cape_install_dir=str(tmp / "cape"),
+                                        ntfy_data_dir=str(tmp / "notify"))
+    (tmp / "notify").mkdir()
+    (tmp / "notify" / "latest-digest.json").write_text("{}")
+    body = out[out.index('echo "[35/37]'):out.index('echo "[36/37]')]
     rep = tmp / "reports" / "r1"
     rep.mkdir(parents=True)
     os.chmod(rep, 0o750)
@@ -136,6 +139,7 @@ target="${{@: -1}}"
 if [ "$mode" = --clear-groups ]; then {"exit 0" if without_group_reads else "exit 1"}; fi
 case "$target" in
   */r0/report.json) exit 1 ;;
+  */latest-digest.json) {"exit 0" if digest_ok else "exit 1"} ;;
   */report.json) {"exit 0" if report_ok else "exit 1"} ;;
   */CAPE) {"exit 0" if pay_ok else "exit 1"} ;;
   */x.log) {"exit 0" if priv_readable else "exit 1"} ;;
@@ -169,6 +173,7 @@ def test_check35_passes_on_the_intended_host(tmp_path):
     ({"without_group_reads": True}, "control:report-readable-without-the-group"),
     ({"priv_readable": True}, "0600-file-readable"),
     ({"has_report": False}, "probe is blind"),
+    ({"digest_ok": False}, "digest-unreadable"),
 ])
 def test_check35_fails_each_way_it_should(tmp_path, kw, want):
     out = _run35(tmp_path, **kw)

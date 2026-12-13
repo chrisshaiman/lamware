@@ -353,7 +353,7 @@
     name: lamware-api
     system: true
     group: lamware-api
-    groups: [lamware, lamware-spool, lamware-feeder, lamware-results]
+    groups: [lamware-spool, lamware-feeder, lamware-results]
     append: true
     shell: /usr/sbin/nologin
     home: /opt/lamware-api
