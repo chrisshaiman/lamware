@@ -399,7 +399,8 @@ def _feeder_estimate_cost():
 
 
 def test_the_feeder_budget_counts_cache_tokens(tmp_path):
-    report = tmp_path / "report.json"
-    report.write_text(json.dumps({"llm_interpretation": {"usage": USAGE}}))
+    # The run's usage reaches the feeder as the submit helper's result line (ADR-031
+    # phase 3: the feeder no longer reads report.json itself).
+    result = {"report": "t1", "interpretation_usage": USAGE, "summary_usage": {}}
     # The feeder's own flat Sonnet estimate, $3/$15, with the cache multiples.
-    assert round(_feeder_estimate_cost()(report), 6) == SONNET_46_COST
+    assert round(_feeder_estimate_cost()(result), 6) == SONNET_46_COST

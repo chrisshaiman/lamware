@@ -2067,6 +2067,14 @@ fatrace ran for 3.8 days (95 hourly snapshots), recording every non-root open, r
    - only then the membership change and the `SupplementaryGroups=` lines, followed by a restart of the service and of the lingering `user@<uid>`.
    - Check 28 extends to: `lamware`'s members are `pipeline` only, and no running API or feeder process carries the group.
 
+**Step 3, as measured (2026-12-13):** each service's accesses were run as its user with its post-change groups before anything changed. That found three reads phase 0 had not attributed:
+
+- **The API:** the daily digest (`/var/lib/lamware-notify`), which `/api/alerts` reads and silently drops when it can't. It moved to `lamware-results` before the API left (#932).
+- **The auto-feeder:**
+  - traversal of `/opt/pipeline`, to reach PAUSE: an ACL for `lamware-feeder`, the flow PAUSE already belongs to;
+  - the ntfy module it imports: a user ACL, as its ntfy secrets file already has;
+  - **the newest `report.json`, which its daily spend cap reads for cost.** Decided by the owner: the submit helper, already running as `pipeline`, finds the run's own report (by its `sample` path, the helper's private copy) and returns the usage on stdout. The feeder no longer reads the reports tree, and no longer counts whatever report happened to be newest. The cost arithmetic is unchanged.
+
 **Rollback:** re-add the membership and `SupplementaryGroups=lamware` and restart the service. Step 1 needs none: group write on those paths had no user.
 
 ### Rollback

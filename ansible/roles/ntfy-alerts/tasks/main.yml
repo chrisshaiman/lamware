@@ -29,6 +29,22 @@
     group: lamware
     mode: "0750"
 
+# The auto-feeder imports ntfy_notify and has left lamware (ADR-031 phase 3): a user
+# ACL, as on the ntfy secrets file. Default as well, so a file this role rewrites
+# (a temp file renamed into place) inherits it. Also set by the pipeline role's
+# flow-groups.yml, which runs before the feeder leaves; this covers a fresh host.
+- name: Let the auto-feeder read the ntfy module (ACL)
+  ansible.posix.acl:
+    path: "{{ ntfy_install_dir }}"
+    entity: "{{ auto_feeder_user | default('auto-feeder') }}"
+    etype: user
+    permissions: rX
+    recursive: true
+    default: "{{ item }}"
+    follow: false
+    state: present
+  loop: [false, true]
+
 - name: Let the notify user traverse the code directory (ACL)
   ansible.posix.acl:
     path: "{{ ntfy_install_dir }}"

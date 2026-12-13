@@ -42,8 +42,11 @@ def test_the_digest_moves_to_the_results_group_before_the_api_leaves():
     names = _names(FLOW)
     regroup_dir = names.index("Regroup the digest's data directory to the API's results group")
     regroup_files = names.index("Regroup the digest's existing files to the API's results group")
-    leave = names.index("Remove the API from lamware (ADR-031 phase 3)")
+    leave = names.index("Remove the API and the auto-feeder from lamware (ADR-031 phase 3)")
     assert regroup_dir < leave and regroup_files < leave
+    # the feeder's grants come first too
+    assert names.index("Let the feeder flow group traverse /opt/pipeline") < leave
+    assert names.index("Let the auto-feeder read the ntfy module (and inherit it into new files)") < leave
     for n in ("Regroup the digest's data directory to the API's results group",
               "Regroup the digest's existing files to the API's results group"):
         f = _task(FLOW, n)["ansible.builtin.file"]
@@ -63,21 +66,30 @@ def test_the_api_restarts_while_it_still_holds_lamware():
     assert "getent group lamware |" in script and 'echo missing' in script
 
 
-def test_the_removal_runs_only_when_a_member(tmp_path):
-    """The shell: removes when a member, reports absent otherwise (idempotent)."""
-    script = _task(FLOW, "Remove the API from lamware (ADR-031 phase 3)")["ansible.builtin.shell"]
+def test_the_removal_runs_only_for_members(tmp_path):
+    """The shell: removes each user that is a member, reports the others absent."""
+    script = _task(FLOW, "Remove the API and the auto-feeder from lamware (ADR-031 phase 3)")["ansible.builtin.shell"]
     b = tmp_path / "bin"
     b.mkdir()
     log = tmp_path / "gpasswd.log"
     (b / "gpasswd").write_text(f"#!/bin/bash\necho \"$@\" >> {log}\n")
-    for member, want in ((True, "removed"), (False, "absent")):
-        (b / "id").write_text("#!/bin/bash\necho lamware-api " + ("lamware " if member else "") + "lamware-spool\n")
-        for f in b.iterdir():
-            f.chmod(0o755)
-        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                             env={"PATH": f"{b}:/usr/bin:/bin"}).stdout.strip()
-        assert out == want
-    assert log.read_text().split() == ["-d", "lamware-api", "lamware"]   # called once, for the member
+    # lamware-api already left; auto-feeder still a member
+    (b / "id").write_text('#!/bin/bash\ncase "$2" in lamware-api) echo lamware-api lamware-spool ;; '
+                          'auto-feeder) echo auto-feeder lamware lamware-feeder ;; esac\n')
+    for f in b.iterdir():
+        f.chmod(0o755)
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                         env={"PATH": f"{b}:/usr/bin:/bin"}).stdout.split("\n")
+    assert out[:2] == ["absent lamware-api", "removed auto-feeder"]
+    assert log.read_text().split() == ["-d", "auto-feeder", "lamware"]
+
+
+def test_the_feeder_is_given_no_lamware_anywhere():
+    feeder = yaml.safe_load((ROLES / "auto-feeder/tasks/main.yml").read_text())
+    user = next(t for t in feeder if isinstance(t, dict) and "ansible.builtin.user" in t)["ansible.builtin.user"]
+    assert "lamware" not in user["groups"]
+    unit = (ROLES / "auto-feeder/templates/auto-feeder.service.j2").read_text()
+    assert not [ln for ln in unit.splitlines() if ln.startswith("SupplementaryGroups=") and "lamware" in ln.split("=", 1)[1].split()]
 
 
 # --- check 37 against a fake /proc --------------------------------------------------
@@ -85,7 +97,7 @@ def test_the_removal_runs_only_when_a_member(tmp_path):
 SMOKE = (ROLES / "security-test/templates/security-smoke-test.sh.j2").read_text()
 
 
-def _run37(tmp, *, members="auto-feeder,pipeline", api_groups=(("984 974",),), extra=None):
+def _run37(tmp, *, members="pipeline", api_groups=(("984 974",),), feeder_groups=None):
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
     body = env.from_string(SMOKE).render()
@@ -97,13 +109,17 @@ def _run37(tmp, *, members="auto-feeder,pipeline", api_groups=(("984 974",),), e
         d.mkdir(parents=True)
         (d / "status").write_text(f"Name:\tpython\nUid:\t995\t995\t995\t995\nGroups:\t{groups}\n")
         pid += 1
+    if feeder_groups is not None:
+        f = proc / "500"
+        f.mkdir(parents=True)
+        (f / "status").write_text(f"Uid:\t994\t994\t994\t994\nGroups:\t{feeder_groups}\n")
     other = proc / "999"
     other.mkdir(parents=True)
     (other / "status").write_text("Uid:\t997\t997\t997\t997\nGroups:\t986\n")   # pipeline holds lamware: fine
     b = tmp / "bin"
     b.mkdir()
     (b / "getent").write_text(f"#!/bin/bash\necho lamware:x:986:{members}\n")
-    (b / "id").write_text("#!/bin/bash\necho 995\n")
+    (b / "id").write_text('#!/bin/bash\ncase "$2" in lamware-api) echo 995 ;; auto-feeder) echo 994 ;; esac\n')
     for f in b.iterdir():
         f.chmod(0o755)
     script = 'pass() { echo "PASS: $1"; }\nfail() { echo "FAIL: $1"; }\n' + body
@@ -113,11 +129,12 @@ def _run37(tmp, *, members="auto-feeder,pipeline", api_groups=(("984 974",),), e
 
 def test_check37_passes_when_the_api_has_left(tmp_path):
     out = _run37(tmp_path, api_groups=(("984 974 976",), ("984 974 976",)))
-    assert "PASS: lamware: members [auto-feeder,pipeline]; none of the API's 2 process(es)" in out, out
+    assert "PASS: lamware: members [pipeline]; none of the API's 2 process(es), nor any feeder" in out, out
 
 
 @pytest.mark.parametrize("kw, want", [
-    ({"members": "auto-feeder,lamware-api,pipeline"}, "members=[auto-feeder,lamware-api,pipeline]"),
+    ({"members": "auto-feeder,pipeline"}, "members=[auto-feeder,pipeline]-want-[pipeline]"),
+    ({"feeder_groups": "994 986 976"}, "feeder-pid-500-holds-lamware"),
     ({"api_groups": (("984 974",), ("984 986 974",))}, "-holds-lamware"),   # a worker kept it
     ({"api_groups": ()}, "probe is blind"),
 ])
