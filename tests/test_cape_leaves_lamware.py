@@ -122,7 +122,7 @@ def _check27() -> str:
     env = jinja2.Environment()  # noqa: S701 - shell, not HTML
     env.filters["bool"] = bool
     out = env.from_string(SMOKE).render()
-    return out[out.index('echo "[27/35]'):out.index('echo "[28/35]')]
+    return out[out.index('echo "[27/36]'):out.index('echo "[28/36]')]
 
 
 def _run27(tmp, *, member_of="cape libvirt", procs=(("1002", "1002 1003"),),
