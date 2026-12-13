@@ -54,8 +54,14 @@ def test_storage_traversal_is_granted_to_the_lamware_group():
               if t["ansible.posix.acl"]["path"].endswith("/storage")]
 
     assert grants, "no ACL grant on the storage directory itself"
-    for g in grants:
-        assert g["entity"] == "lamware"
+    # ADR-031 phase 3: the grant loops over the reader groups, and lamware (the
+    # pipeline's) must stay among them; lamware-results is the API's.
+    readers = yaml.safe_load((ROOT / "ansible/roles/cape/defaults/main.yml").read_text())[
+        "cape_storage_reader_groups"]
+    assert readers == ["lamware", "lamware-results"]
+    tasks = [t for t in _acl_tasks() if t["ansible.posix.acl"]["path"].endswith("/storage")]
+    for t, g in zip(tasks, grants):
+        assert g["entity"] == "{{ item }}" and t["loop"] == "{{ cape_storage_reader_groups }}"
         assert g["etype"] == "group"
         assert g["state"] == "present"
 
@@ -111,9 +117,10 @@ FEATURE_TAG = "cape-storage-perms"
 FEATURE_TASKS = (
     "Set CAPE storage directories to lamware group",
     "Install acl",
-    "Grant the lamware group traversal",
-    "Make the lamware grant inherit",
-    "Apply the lamware grant to existing",
+    "Create the API's read-only results group",
+    "Grant the reader groups traversal",
+    "Make the reader groups' grant inherit",
+    "Apply the reader groups' grant to existing",
     "Verify a lamware-group service user",
     "Remove the superseded cape-memory-dump-cleanup",
     "Schedule CAPE storage maintenance",
