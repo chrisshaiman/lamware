@@ -2808,6 +2808,15 @@ def parse_final_response(text: str) -> dict[str, Any]:
         except (json.JSONDecodeError, TypeError):
             pass
 
+    # Try consecutive top-level objects: a model sometimes closes its object after the
+    # first field and opens a second for the rest (#938: `{"executive_summary": ...}`
+    # then `{"kill_chain": ..., "severity": ...}`). Each is valid; together they are
+    # the answer. Merged only when every piece is an object, no key repeats, and
+    # nothing but whitespace lies between or after them; anything else falls back.
+    merged = _merge_object_sequence(text[first_brace:] if first_brace != -1 else "")
+    if merged is not None:
+        return _promote_nested_analysis(merged)
+
     # Fall back — wrap raw text so the pipeline always gets structured output
     return {
         "malware_family_guess": "unknown",
@@ -2818,6 +2827,33 @@ def parse_final_response(text: str) -> dict[str, Any]:
         "working_notes": "",
         "parse_note": "Failed to parse structured JSON from model response; raw text preserved in narrative.",
     }
+
+
+def _merge_object_sequence(text: str) -> dict[str, Any] | None:
+    """Two or more JSON objects back to back, merged into one; else None (#938)."""
+    decoder = json.JSONDecoder()
+    pos, parts = 0, []
+    while True:
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if pos >= len(text):
+            break
+        try:
+            obj, end = decoder.raw_decode(text, pos)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(obj, dict):
+            return None
+        parts.append(obj)
+        pos = end
+    if len(parts) < 2:
+        return None
+    merged: dict[str, Any] = {}
+    for part in parts:
+        if set(part) & set(merged):
+            return None              # a repeated key: which one is the answer is a guess
+        merged.update(part)
+    return merged
 
 
 def _promote_nested_analysis(result: dict[str, Any]) -> dict[str, Any]:
