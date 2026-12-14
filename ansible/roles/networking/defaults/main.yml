@@ -53,4 +53,3 @@ networking_egress_allow:
   - {user: auto-feeder, proto: tcp, ports: [443], why: "MalwareBazaar API"}
   - {user: fwupd-refresh, proto: tcp, ports: [443], why: "firmware metadata (LVFS)"}
   - {user: _apt, proto: tcp, ports: [80, 443], why: "apt downloads"}
-
