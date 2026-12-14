@@ -247,6 +247,11 @@
     sysctl_file: /etc/sysctl.d/90-ipforward.conf
     reload: true
 
+# IPv6 off on every interface, the public one included (ADR-020, amended
+# 2026-12-13). import, not include, for the same tag reason as below.
+- name: IPv6 is off on every interface (ADR-020, amended 2026-12-13)
+  ansible.builtin.import_tasks: ipv6_off.yml
+
 # -------------------------------------------------------------------------
 # Guest traffic to the host -- default-deny (ADR-020, amended 2026-10-05)
 # -------------------------------------------------------------------------

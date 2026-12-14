@@ -101,7 +101,7 @@ def _run37(tmp, *, members="pipeline", api_groups=(("984 974",),), feeder_groups
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
     body = env.from_string(SMOKE).render()
-    body = body[body.index('echo "[37/37]'):body.index("# Summary + ntfy alert on failure")]
+    body = body[body.index('echo "[37/38]'):body.index('echo "[38/38]')]
     proc = tmp / "proc"
     pid = 100
     for (groups,) in api_groups:
