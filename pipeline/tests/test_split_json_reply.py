@@ -67,22 +67,41 @@ def test_preamble_before_the_objects_is_tolerated(ig):
     assert "parse_note" not in parsed and parsed["severity"] == "critical"
 
 
-@pytest.mark.parametrize("text", [
-    _two(FIRST, {"executive_summary": "a second, different summary"}),   # repeated key: a guess
-    _two(FIRST, SECOND) + "\nThat concludes my analysis.",              # prose after the objects
-])
-def test_anything_else_still_falls_back_to_raw_text(ig, text):
+def test_a_repeated_key_is_not_a_merge_it_is_marked_unparsed(ig):
+    """Which of two summaries is the answer would be a guess: keep the first, mark the
+    reply (the stage counts as failed), and keep the raw text for a human."""
+    text = _two(FIRST, {"executive_summary": "a second, different summary"})
+    parsed = ig.parse_final_response(text)
+    assert parsed.get("parse_note") and parsed["narrative"] == text
+    assert parsed["executive_summary"] == FIRST["executive_summary"]
+
+
+def test_closing_prose_after_consecutive_objects_still_merges(ig):
+    parsed = ig.parse_final_response(_two(FIRST, SECOND) + "\nThat concludes my analysis.")
+    assert "parse_note" not in parsed and parsed["severity"] == "critical"
+
+
+def test_nothing_parseable_still_falls_back_to_raw_text(ig):
+    text = "I could not complete the analysis: {incomplete"
     parsed = ig.parse_final_response(text)
     assert parsed.get("parse_note") and parsed["narrative"] == text
 
 
-@pytest.mark.parametrize("tail", [json.dumps([1, 2, 3]), '{"severity": '])
-def test_known_gap_the_older_brace_step_keeps_the_first_object_and_drops_a_broken_tail(ig, tail):
-    """Pre-existing, not changed here (#938 follow-up): first `{` to last `}` finds the
-    first object whole when what follows has no closing brace of its own, and returns
-    it without a parse_note, silently dropping the tail. Pinned so a change is seen."""
+@pytest.mark.parametrize("tail", [json.dumps([1, 2, 3]), '{"severity": ', '{"kill_chain": [{"phase": "Init'])
+def test_a_cut_off_tail_keeps_the_first_object_and_is_marked_unparsed(ig, tail):
+    """#940: first `{` to last `}` found the first object whole when what followed had no
+    closing brace of its own, and returned it as if complete. The parsed fields are
+    kept, and the reply is marked, so the stage counts as failed (llm_failures)."""
     parsed = ig.parse_final_response(json.dumps(FIRST) + "\n" + tail)
-    assert parsed == FIRST
+    assert parsed["executive_summary"] == FIRST["executive_summary"]
+    assert "cut off" in parsed.get("parse_note", "")
+
+
+@pytest.mark.parametrize("tail", ["", "\n", "\nLet me know if you need more detail.",
+                                  "\nNote: the {placeholder} above is literal."])
+def test_whitespace_or_closing_prose_after_the_json_is_fine(ig, tail):
+    parsed = ig.parse_final_response(json.dumps({**FIRST, **SECOND}) + tail)
+    assert "parse_note" not in parsed and parsed["severity"] == "critical"
 
 
 def test_a_single_object_is_unchanged(ig):
