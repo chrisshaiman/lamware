@@ -1,0 +1,38 @@
+# {{ ansible_managed }}
+# ADR-039: host egress is an allowlist per account; forwarding is default-deny.
+# Family: {{ family }}. Mode: {{ networking_egress_mode }}.
+#   shadow  - every decision is RETURN: the chains decide nothing, they LOG what
+#             enforcement would refuse (prefix "{{ networking_egress_log_prefix }}" /
+#             "{{ networking_forward_log_prefix }}"), so the rest of OUTPUT and FORWARD
+#             behave exactly as before.
+#   enforce - allows ACCEPT, the end REJECTs.
+# Loaded with {{ 'iptables' if family == 'v4' else 'ip6tables' }}-restore --noflush:
+# the :chain lines create or empty the chains, the -A lines refill them, atomically.
+{% set ok = 'RETURN' if networking_egress_mode == 'shadow' else 'ACCEPT' %}
+{% set unreach = 'icmp-port-unreachable' if family == 'v4' else 'icmp6-port-unreachable' %}
+*filter
+:{{ networking_egress_chain }} - [0:0]
+:{{ networking_forward_chain }} - [0:0]
+-A {{ networking_egress_chain }} -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "replies and continuing flows" -j {{ ok }}
+-A {{ networking_egress_chain }} -p udp --sport {{ wireguard_port | default(51820) }} -m comment --comment "WireGuard (kernel, no socket owner)" -j {{ ok }}
+{% for a in networking_egress_allow_present %}
+{%   if family in (a.families | default(['v4', 'v6'])) %}
+-A {{ networking_egress_chain }} -m owner --uid-owner {{ a.user }} -p {{ a.proto }} -m multiport --dports {{ a.ports | join(',') }} -m comment --comment "{{ a.user }}: {{ a.why }}" -j {{ ok }}
+{%   endif %}
+{% endfor %}
+-A {{ networking_egress_chain }} -m limit --limit {{ networking_egress_log_rate }} --limit-burst {{ networking_egress_log_burst }} -j LOG --log-prefix "{{ networking_egress_log_prefix }}" --log-uid
+{% if networking_egress_mode == 'shadow' %}
+-A {{ networking_egress_chain }} -m comment --comment "shadow: would REJECT" -j RETURN
+{% else %}
+-A {{ networking_egress_chain }} -p tcp -m comment --comment "not on the egress allowlist" -j REJECT --reject-with tcp-reset
+-A {{ networking_egress_chain }} -m comment --comment "not on the egress allowlist" -j REJECT --reject-with {{ unreach }}
+{% endif %}
+-A {{ networking_forward_chain }} -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "replies to a flow that was allowed" -j {{ ok }}
+-A {{ networking_forward_chain }} -m limit --limit {{ networking_egress_log_rate }} --limit-burst {{ networking_egress_log_burst }} -j LOG --log-prefix "{{ networking_forward_log_prefix }}"
+{% if networking_egress_mode == 'shadow' %}
+-A {{ networking_forward_chain }} -m comment --comment "shadow: would REJECT" -j RETURN
+{% else %}
+-A {{ networking_forward_chain }} -p tcp -m comment --comment "forwarding is default-deny" -j REJECT --reject-with tcp-reset
+-A {{ networking_forward_chain }} -m comment --comment "forwarding is default-deny" -j REJECT --reject-with {{ unreach }}
+{% endif %}
+COMMIT

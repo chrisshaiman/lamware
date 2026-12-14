@@ -26,3 +26,31 @@ networking_inetsim_tcp_ports:
 
 # Root-only home for libvirt definitions this role hands to virsh (not /tmp).
 networking_libvirt_def_dir: /etc/lamware/libvirt
+
+# --- ADR-039: host egress allowlist + default-deny forwarding ---------------
+# shadow: log what would be refused, decide nothing. enforce: refuse it.
+networking_egress_mode: shadow
+networking_egress_chain: LAMWARE-EGRESS
+networking_forward_chain: LAMWARE-FORWARD
+networking_egress_rules_dir: /etc/iptables
+networking_egress_log_prefix: "lamware-egress: "
+networking_forward_log_prefix: "lamware-forward: "
+networking_egress_log_rate: 30/min
+networking_egress_log_burst: 60
+# The interface whose outbound traffic is internet egress. Loopback, the
+# detonation bridge, wg0 and the podman bridge keep their own controls.
+networking_public_interface: "{{ ansible_default_ipv4.interface | mandatory }}"
+# Every allow, with the measured source it came from (ADR-039 table). An account
+# that does not exist on the host is skipped (iptables cannot resolve the name).
+networking_egress_allow:
+  - {user: systemd-resolve, proto: udp, ports: [53], why: "DNS upstream"}
+  - {user: systemd-resolve, proto: tcp, ports: [53, 853], why: "DNS upstream, DNS-over-TLS"}
+  - {user: systemd-timesync, proto: udp, ports: [123], why: "NTP"}
+  - {user: systemd-network, proto: udp, ports: [67], why: "DHCPv4 renewals", families: [v4]}
+  - {user: anthropic-wif, proto: tcp, ports: [443], why: "Anthropic API (eval route)"}
+  - {user: lamware-notify, proto: tcp, ports: [443], why: "ntfy alerts and digest"}
+  - {user: lamware-fetch, proto: tcp, ports: [80, 443], why: "build inputs (snapshot, OBS over http, PyPI, NuGet, registries)"}
+  - {user: auto-feeder, proto: tcp, ports: [443], why: "MalwareBazaar API"}
+  - {user: fwupd-refresh, proto: tcp, ports: [443], why: "firmware metadata (LVFS)"}
+  - {user: _apt, proto: tcp, ports: [80, 443], why: "apt downloads"}
+
