@@ -27,3 +27,20 @@ def llm_stage_error(section: Any) -> str | None:
     if not err and isinstance(analysis, dict):
         err = analysis.get("error")
     return str(err) if err else None
+
+
+def llm_stage_unparsed(section: Any) -> str | None:
+    """The stage's parse_note at either level, or None (#938).
+
+    A reply that never parsed is kept as raw text (`narrative`) with a `parse_note`.
+    That is not an error, so llm_stage_error misses it, yet the stage has lost every
+    structured field: the summary its severity, MITRE techniques and IOC list, the
+    interpretation its capabilities and techniques. A run must not report it as fine.
+    """
+    if not isinstance(section, dict):
+        return None
+    note = section.get("parse_note")
+    analysis = section.get("analysis")
+    if not note and isinstance(analysis, dict):
+        note = analysis.get("parse_note")
+    return str(note) if note else None
