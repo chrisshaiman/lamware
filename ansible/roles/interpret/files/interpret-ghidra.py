@@ -2798,24 +2798,42 @@ def parse_final_response(text: str) -> dict[str, Any]:
                 continue
 
     # Try finding a JSON object in free text — the LLM sometimes writes
-    # preamble before the JSON (e.g., "Here is my analysis:\n{...}")
+    # preamble before the JSON (e.g., "Here is my analysis:\n{...}"). Decoded exactly
+    # from the first "{", so what follows the object is known, not guessed from the
+    # last "}" (closing prose with braces in it used to break the span).
     first_brace = text.find("{")
-    last_brace = text.rfind("}")
-    if first_brace != -1 and last_brace > first_brace:
+    if first_brace != -1:
         try:
-            result = json.loads(text[first_brace:last_brace + 1])
-            return _promote_nested_analysis(result)
-        except (json.JSONDecodeError, TypeError):
-            pass
+            first, end = json.JSONDecoder().raw_decode(text, first_brace)
+        except json.JSONDecodeError:
+            first, end = None, -1
+        if isinstance(first, dict):
+            tail = text[end:].lstrip()
+            if tail[:1] not in ("{", "["):
+                return _promote_nested_analysis(first)      # nothing, or closing prose
+            # Consecutive objects (#938): a model closed its object after the first
+            # field and opened another for the rest. Merged only when every piece is an
+            # object, no key repeats, and nothing but whitespace lies between or after.
+            merged = _merge_object_sequence(text[first_brace:])
+            if merged is not None:
+                return _promote_nested_analysis(merged)
+            # More JSON follows and does not parse (#940): a second object cut off, or
+            # a stray array. Keep what parsed, but mark the reply, so the stage counts
+            # as failed instead of silently losing severity, techniques and IOCs.
+            result = _promote_nested_analysis(first)
+            result["parse_note"] = ("Parsed the first JSON object only: more JSON follows it "
+                                    "and does not parse (cut off?); fields after it are lost.")
+            result.setdefault("narrative", text)    # raw reply kept, as the fallback does
+            return result
 
-    # Try consecutive top-level objects: a model sometimes closes its object after the
-    # first field and opens a second for the rest (#938: `{"executive_summary": ...}`
-    # then `{"kill_chain": ..., "severity": ...}`). Each is valid; together they are
-    # the answer. Merged only when every piece is an object, no key repeats, and
-    # nothing but whitespace lies between or after them; anything else falls back.
-    merged = _merge_object_sequence(text[first_brace:] if first_brace != -1 else "")
-    if merged is not None:
-        return _promote_nested_analysis(merged)
+        # A "{" in the preamble before the real JSON: the older span, first "{" to
+        # last "}".
+        last_brace = text.rfind("}")
+        if last_brace > first_brace:
+            try:
+                return _promote_nested_analysis(json.loads(text[first_brace:last_brace + 1]))
+            except (json.JSONDecodeError, TypeError):
+                pass
 
     # Fall back — wrap raw text so the pipeline always gets structured output
     return {
@@ -2830,7 +2848,10 @@ def parse_final_response(text: str) -> dict[str, Any]:
 
 
 def _merge_object_sequence(text: str) -> dict[str, Any] | None:
-    """Two or more JSON objects back to back, merged into one; else None (#938)."""
+    """Two or more JSON objects back to back, merged into one; else None (#938).
+
+    Closing prose after the last object is allowed, as for a single object; a tail
+    that starts like JSON ("{" or "[") but does not decode is not (#940)."""
     decoder = json.JSONDecoder()
     pos, parts = 0, []
     while True:
@@ -2838,6 +2859,8 @@ def _merge_object_sequence(text: str) -> dict[str, Any] | None:
             pos += 1
         if pos >= len(text):
             break
+        if text[pos] not in "{[" and parts:
+            break                    # closing prose after the objects
         try:
             obj, end = decoder.raw_decode(text, pos)
         except json.JSONDecodeError:
