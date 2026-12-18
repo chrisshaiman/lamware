@@ -67,7 +67,7 @@ def _run32(tmp, *, writable=("containers", ".cache"), crontab=False, allow=("roo
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
     out = env.from_string(SMOKE).render()
-    body = out[out.index('echo "[32/38]'):out.index('echo "[33/38]')]
+    body = out[out.index('echo "[32/39]'):out.index('echo "[33/39]')]
     home, run = tmp / "home", tmp / "run"
     for d in (".config", ".local/share/containers", ".cache"):
         (home / d).mkdir(parents=True, exist_ok=True)

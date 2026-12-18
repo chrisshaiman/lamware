@@ -81,6 +81,19 @@
   register: cape_root_cron_cleanup
   changed_when: "'removed:' in cape_root_cron_cleanup.stdout"
 
+# cape2.sh installs privoxy, an HTTP forward proxy, in a bundle of build dependencies
+# (it would route analyses through Tor; tor is not installed and the feature is
+# unused here). It ran on 127.0.0.1:8118 and [::1]:8118 unmanaged, its logs empty
+# every week, nothing connected to it. Any local account could have used it to send
+# HTTP(S) out as privoxy, around a per-account egress allowlist (ADR-020 egress
+# chains). Purged on every deploy, so a CAPE reinstall cannot bring it back unseen;
+# security-test check 39 fails if it is installed or anything listens on its port.
+- name: Purge privoxy (a cape2.sh leftover; an unused forward proxy)
+  ansible.builtin.apt:
+    name: privoxy
+    state: absent
+    purge: true
+
 # CAPE is installed by upstream's cape2.sh and is NOT version-pinned, so an
 # upgrade replaces these files wholesale. Both patches lived only on the host
 # until #607; the first one is load-bearing — without it EVERY detonation fails.
