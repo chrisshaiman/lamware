@@ -1,0 +1,86 @@
+---
+# =============================================================================
+# roles/networking/tasks/egress_forward.yml -- ADR-039
+#
+# LAMWARE-EGRESS (OUTPUT, public interface): an allowlist per account.
+# LAMWARE-FORWARD (FORWARD): default-deny for every interface.
+# Built exactly as LAMWARE-GUEST-IN is (guest_input.yml): rendered and validated,
+# loaded atomically, rebuilt every run, jumps restored to position 1, read back.
+# networking_egress_mode: shadow logs what enforcement would refuse and decides
+# nothing; enforce refuses it.
+# =============================================================================
+
+- name: Look up which accounts exist (an owner match needs a real user)
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Keep the allows whose account exists on this host
+  ansible.builtin.set_fact:
+    networking_egress_allow_present: >-
+      {{ networking_egress_allow | selectattr('user', 'in', ansible_facts.getent_passwd) | list }}
+
+- name: Render the egress and forward chains, both families
+  ansible.builtin.template:
+    src: egress-forward.rules.j2
+    dest: "{{ networking_egress_rules_dir }}/lamware-egress-forward.{{ family }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "{{ item }}-restore --test --noflush %s"
+  vars:
+    family: "{{ 'v4' if item == 'iptables' else 'v6' }}"
+  loop: [iptables, ip6tables]
+
+- name: Install the chain loader
+  ansible.builtin.copy:
+    src: apply-chain-first.sh
+    dest: /usr/local/sbin/lamware-apply-chain-first
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Load the chains and put their jumps at position 1, both families
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/lamware-apply-chain-first
+      - "{{ item }}"
+      - "{{ networking_egress_rules_dir }}/lamware-egress-forward.{{ 'v4' if item == 'iptables' else 'v6' }}"
+      - "OUTPUT:{{ networking_egress_chain }}:-o {{ networking_public_interface }}"
+      - "FORWARD:{{ networking_forward_chain }}"
+  register: networking_egress_apply
+  changed_when: "'unchanged' not in networking_egress_apply.stdout"
+  loop: [iptables, ip6tables]
+
+- name: Read OUTPUT and FORWARD back, both families
+  ansible.builtin.shell: |
+    set -euo pipefail
+    {{ item }} -w -S OUTPUT | grep '^-A OUTPUT ' || true
+    echo ---
+    {{ item }} -w -S FORWARD | grep '^-A FORWARD ' || true
+  args:
+    executable: /bin/bash
+  register: networking_egress_readback
+  changed_when: false
+  loop: [iptables, ip6tables]
+
+# Read back, not inferred: the property is what the kernel holds.
+- name: Each jump is rule 1 of its hook, exactly once, both families
+  ansible.builtin.assert:
+    that:
+      - _out | length > 0 and _out[0] == _ejump
+      - _out | select('equalto', _ejump) | list | length == 1
+      - _fwd | length > 0 and _fwd[0] == _fjump
+      - _fwd | select('equalto', _fjump) | list | length == 1
+    fail_msg: >-
+      {{ item.item }}: OUTPUT must start with '{{ _ejump }}' and FORWARD with
+      '{{ _fjump }}', each exactly once. First rules: {{ _out[:2] }} / {{ _fwd[:2] }}
+    quiet: true
+  vars:
+    _parts: "{{ item.stdout.split('---') }}"
+    _out: "{{ _parts[0].strip().splitlines() }}"
+    _fwd: "{{ _parts[1].strip().splitlines() }}"
+    _ejump: "-A OUTPUT -o {{ networking_public_interface }} -j {{ networking_egress_chain }}"
+    _fjump: "-A FORWARD -j {{ networking_forward_chain }}"
+  loop: "{{ networking_egress_readback.results }}"
+  loop_control:
+    label: "{{ item.item }}"

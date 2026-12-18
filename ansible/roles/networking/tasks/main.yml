@@ -282,6 +282,10 @@
 # and FORWARD with nothing in front of them, which is what the air-gap needs and
 # what ufw could not offer without placing it below LIBVIRT_FWO.
 # -------------------------------------------------------------------------
+# Host egress allowlist + default-deny forwarding (ADR-039). Shadow mode first.
+- name: Host egress and forwarding chains (ADR-039)
+  ansible.builtin.import_tasks: egress_forward.yml
+
 - name: "Install the firewall persistence helper (drops container-managed chains, #580)"
   ansible.builtin.copy:
     src: "lamware-persist-firewall.sh"
