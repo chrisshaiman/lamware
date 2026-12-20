@@ -1,7 +1,8 @@
 ---
 # =============================================================================
 # roles/litellm/tasks/main.yml
-# Deploys LiteLLM proxy as a root Podman container managed by systemd.
+# Deploys LiteLLM proxy as a root-launched Podman container, its process running as
+# the unprivileged litellm account (#602), managed by systemd.
 # Routes all Claude API calls through a local proxy for key isolation,
 # cost tracking, and future network lockdown.
 #
@@ -9,13 +10,33 @@
 # License: Apache 2.0
 # =============================================================================
 
+- name: Create the litellm account (the proxy runs as it, not as root)
+  ansible.builtin.user:
+    name: "{{ litellm_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    home: /nonexistent
+
+- name: Read the litellm account's ids (the container runs by number)
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ litellm_user }}"
+
+- name: Remember them for the unit
+  ansible.builtin.set_fact:
+    _litellm_uid: "{{ ansible_facts.getent_passwd[litellm_user][1] }}"
+    _litellm_gid: "{{ ansible_facts.getent_passwd[litellm_user][2] }}"
+
+# The litellm group may traverse (x), not list; config.yaml is the one file it reads.
+# The env file and the backups stay root's: podman reads the env file as root.
 - name: Create LiteLLM config directory
   ansible.builtin.file:
     path: "{{ litellm_install_dir }}"
     state: directory
     owner: root
-    group: root
-    mode: "0700"
+    group: "{{ litellm_user }}"
+    mode: "0710"
 
 - name: Check the operator's LiteLLM models
   ansible.builtin.import_tasks: operator-models.yml
@@ -45,8 +66,8 @@
     src: config.yaml.j2
     dest: "{{ litellm_install_dir }}/config.yaml"
     owner: root
-    group: root
-    mode: "0600"
+    group: "{{ litellm_user }}"
+    mode: "0640"
   # Suppresses the rendered body under --diff, which would otherwise print
   # litellm_master_key. NOT no_log: that also censors failure messages, so a
   # firing `| mandatory` would report "censored" instead of naming the missing

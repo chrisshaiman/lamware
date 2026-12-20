@@ -143,7 +143,7 @@ def _run38(tmp, *, v6_global="", v6_route="", disabled="1", v4=True):
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
     body = env.from_string(SMOKE).render()
-    body = body[body.index('echo "[38/40]'):body.index('echo "[39/40]')]
+    body = body[body.index('echo "[38/41]'):body.index('echo "[39/41]')]
     proc = tmp / "proc/sys/net/ipv6/conf/enp3s0f0"
     proc.mkdir(parents=True)
     (proc / "disable_ipv6").write_text(disabled + "\n")

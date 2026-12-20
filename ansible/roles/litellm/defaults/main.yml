@@ -26,6 +26,11 @@ litellm_listen_address: "127.0.0.1"
 # v1.108.33 release tag points to. Its migrations are additive (9 new, schema +71/-0).
 litellm_image: >-
   ghcr.io/berriai/litellm@sha256:a9c487ffaaa8f941fde76ddedb7535e258a1b9468190e8fdecf1127e39c455c2
+# The account LiteLLM's process runs as inside its container (#602). It holds the
+# provider keys and the master key and parses every model reply; it has no reason
+# to be uid 0. It reads its config through the group, never an ACL: the config
+# template's mode would zero an ACL mask on the next deploy.
+litellm_user: litellm
 litellm_db_user: "litellm"
 litellm_db_name: "litellm"
 
