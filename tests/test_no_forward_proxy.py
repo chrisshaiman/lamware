@@ -28,7 +28,7 @@ def _run39(tmp, *, installed=False, listeners=("0.0.0.0:22",)):
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
     body = env.from_string(SMOKE).render()
-    body = body[body.index('echo "[39/39]'):body.index("# Summary + ntfy alert on failure")]
+    body = body[body.index('echo "[39/40]'):body.index('echo "[40/40]')]
     b = tmp / "bin"
     b.mkdir()
     (b / "dpkg-query").write_text("#!/bin/bash\n" + ("printf 'install ok installed'\n" if installed else "exit 1\n"))
