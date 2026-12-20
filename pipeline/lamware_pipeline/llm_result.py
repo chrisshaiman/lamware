@@ -39,8 +39,9 @@ def llm_stage_unparsed(section: Any) -> str | None:
     """
     if not isinstance(section, dict):
         return None
-    note = section.get("parse_note")
+    # schema_note (#946): it parsed, but required fields were missing after a retry.
+    note = section.get("parse_note") or section.get("schema_note")
     analysis = section.get("analysis")
     if not note and isinstance(analysis, dict):
-        note = analysis.get("parse_note")
+        note = analysis.get("parse_note") or analysis.get("schema_note")
     return str(note) if note else None
