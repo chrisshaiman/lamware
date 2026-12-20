@@ -12,11 +12,20 @@ litellm_listen_address: "127.0.0.1"
 # that day into the one container that holds the Anthropic API keys and has
 # outbound access. On 2026-10-21 a malicious LiteLLM 1.107.0 was published to
 # PyPI and Docker (credential stealer, dormant C2); by then `main-latest` already
-# pointed at a newer image than this host ran. This is the amd64 manifest of the
-# image the host has run since 2026-10-11 (multi-arch index de5b050c…). Bump it
-# deliberately: new digest, release notes read, deployed from a PR.
+# pointed at a newer image than this host ran. Bump it deliberately: new digest,
+# release notes read, deployed from a PR.
+#
+# 2026-12-20: v1.108.33 (amd64 manifest of index 3cb4df70…), for five advisories of
+# 2026-12-18 that all covered the 1.106.0 build the host ran: GHSA-pr9m-xfj5-j534
+# (critical 9.8, unauthenticated proxy_admin takeover, fixed 1.108.21),
+# GHSA-6g5v-v6mm-qqfv (critical 9.9, any virtual key reads the provider keys),
+# GHSA-w3rf-r5cc-8jcg, GHSA-9wxp-g93x-vmcv, GHSA-p8hg-wgxh-3m7x (high; fixed 1.108.33).
+# The smallest step on this line that fixes all five. Provenance (the image's SLSA
+# v1 attestation): built 2026-12-18 02:26-02:39Z by BerriAI/project-releaser Actions
+# run 50208805354 from github.com/BerriAI/litellm at 669f4400…, the commit the
+# v1.108.33 release tag points to. Its migrations are additive (9 new, schema +71/-0).
 litellm_image: >-
-  ghcr.io/berriai/litellm@sha256:94668d7de26c93a29a8ab01a464228badcd314b98a3f262ad6f8a2a14bd7a0a5
+  ghcr.io/berriai/litellm@sha256:a9c487ffaaa8f941fde76ddedb7535e258a1b9468190e8fdecf1127e39c455c2
 litellm_db_user: "litellm"
 litellm_db_name: "litellm"
 
