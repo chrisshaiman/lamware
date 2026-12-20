@@ -93,6 +93,31 @@
     group: "{{ anthropic_wif_user }}"
     mode: "0640"
 
+# The forwarder admits callers by the uid of the connecting socket. Names here,
+# numbers there: a uid typed into a default would silently name whoever got that
+# number on another host.
+- name: Look up the accounts allowed to call the forwarder
+  ansible.builtin.command:
+    argv: [id, -u, --, "{{ item }}"]
+  loop: "{{ anthropic_wif_allowed_peer_users }}"
+  register: _wif_peers
+  changed_when: false
+  failed_when: false
+
+- name: Refuse to deploy if an allowed account does not exist
+  ansible.builtin.assert:
+    that: _wif_missing | length == 0
+    fail_msg: >-
+      anthropic_wif_allowed_peer_users names accounts that do not exist: {{ _wif_missing }}.
+      Deploy the role that creates them first (litellm creates the litellm account).
+    quiet: true
+  vars:
+    _wif_missing: "{{ _wif_peers.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+
+- name: Resolve them to uids
+  ansible.builtin.set_fact:
+    anthropic_wif_allowed_peer_uids: "{{ _wif_peers.results | map(attribute='stdout') | map('int') | list }}"
+
 - name: Deploy the forwarder config
   ansible.builtin.template:
     src: config.json.j2
@@ -173,24 +198,56 @@
 # model must be refused before any exchange. A 403 naming allowed_models proves
 # the process is up, accepted root (the peer-uid check passed) and keeps the two
 # workspaces apart. A peer-uid 403 names the uid instead and fails this check.
-- name: Probe each route refuses the other workspace's model
+# Each route must refuse root: the forwarder admits only the accounts in
+# anthropic_wif_allowed_peer_users (LiteLLM's), and this deploy runs as root.
+- name: Probe each route refuses a caller it does not admit (root)
   ansible.builtin.uri:
     url: "http://{{ anthropic_wif_listen_host }}:{{ item.listen_port }}/v1/messages"
     method: POST
     body_format: json
-    body:
-      model: "{{ (anthropic_wif_routes | rejectattr('name', 'equalto', item.name) | first).allowed_models[0] }}"
-      max_tokens: 1
-      messages: []
+    body: {model: x, max_tokens: 1, messages: []}
     status_code: 403
     return_content: true
   loop: "{{ anthropic_wif_routes | selectattr('workspace_id') | list }}"
   loop_control:
     label: "{{ item.name }}"
-  register: anthropic_wif_probe
+  register: anthropic_wif_peer_probe
   failed_when: >-
-    anthropic_wif_probe.status != 403
-    or 'allowed_models' not in anthropic_wif_probe.content
+    anthropic_wif_peer_probe.status != 403
+    or 'allowed_peer_uids' not in anthropic_wif_peer_probe.content
+  when: anthropic_wif_enabled | bool
+
+# As an admitted caller, each route must refuse the other workspace's model. Sent
+# as that account (runuser), since root is now refused before the model is read.
+- name: Probe each route refuses the other workspace's model
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ anthropic_wif_allowed_peer_users | first }}"
+      - --
+      - curl
+      - -sS
+      - --max-time
+      - "15"
+      - -w
+      - "\n%{http_code}"
+      - -H
+      - "content-type: application/json"
+      - --data
+      - >-
+        {{ {'model': (anthropic_wif_routes | rejectattr('name', 'equalto', item.name) | first).allowed_models[0],
+            'max_tokens': 1, 'messages': []} | to_json }}
+      - "http://{{ anthropic_wif_listen_host }}:{{ item.listen_port }}/v1/messages"
+  loop: "{{ anthropic_wif_routes | selectattr('workspace_id') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: anthropic_wif_probe
+  changed_when: false
+  failed_when: >-
+    anthropic_wif_probe.rc != 0
+    or anthropic_wif_probe.stdout_lines[-1] != '403'
+    or 'allowed_models' not in anthropic_wif_probe.stdout
   when: anthropic_wif_enabled | bool
 
 # The real check once now: per route, a token exchange and a free count_tokens.

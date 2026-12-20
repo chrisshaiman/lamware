@@ -15,8 +15,11 @@ anthropic_wif_user: anthropic-wif
 anthropic_wif_install_dir: /opt/anthropic-wif
 anthropic_wif_config_dir: /etc/anthropic-wif
 anthropic_wif_listen_host: "127.0.0.1"
-# LiteLLM runs as root (--network=host), so root is its only caller.
-anthropic_wif_allowed_peer_uids: [0]
+# The accounts allowed to call the forwarder, by name; the role resolves them to
+# uids for the forwarder's config and fails if one does not exist. LiteLLM is the
+# only caller, and since #602 it runs as its own account, not root, so root is no
+# longer allowed: no root process calls the forwarder.
+anthropic_wif_allowed_peer_users: ["{{ litellm_user | default('litellm') }}"]
 
 # The federation issuer registered in the Console with inline JWKS. The issuer is
 # compared with the JWT's iss as a string and never fetched, so an internal name is

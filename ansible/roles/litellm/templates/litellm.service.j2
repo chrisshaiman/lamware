@@ -1,6 +1,7 @@
 # /etc/systemd/system/litellm.service — managed by Ansible
 # LiteLLM proxy — routes all Claude API calls through a local proxy.
-# Runs as a root Podman container with full lockdown.
+# Launched by root's podman; the process inside runs as the litellm account (#602),
+# with no capabilities, a read-only root and no new privileges.
 
 [Unit]
 Description=LiteLLM API proxy
@@ -15,10 +16,10 @@ ExecStart=/usr/bin/podman run --rm --name litellm \
     --cap-drop=ALL \
     --security-opt=no-new-privileges \
     --network=host \
+    --user {{ _litellm_uid | mandatory }}:{{ _litellm_gid | mandatory }} \
     --env-file {{ litellm_install_dir }}/litellm.env \
     -v {{ litellm_install_dir }}/config.yaml:/app/config.yaml:ro \
     --tmpfs /tmp:size=100m \
-    --tmpfs /usr/lib/python3.13/site-packages/litellm_proxy_extras/migrations:size=50m \
     {{ litellm_image }} \
     --config /app/config.yaml \
     --host {{ litellm_listen_address }} \

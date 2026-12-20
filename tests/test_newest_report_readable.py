@@ -21,7 +21,7 @@ def _run36(tmp, reports):
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
     out = env.from_string(SMOKE).render(pipeline_reports_dir=str(tmp / "reports"))
-    body = out[out.index('echo "[36/40]'):out.index('echo "[37/40]')]
+    body = out[out.index('echo "[36/41]'):out.index('echo "[37/41]')]
     (tmp / "reports").mkdir()
     for i, (dmode, fmode) in enumerate(reports):            # last one is newest
         d = tmp / "reports" / f"r{i}"

@@ -69,7 +69,10 @@ def _wif_vars(**over):
     ctx.update(raw)
     ctx.update(IDS)
     ctx.update(over)
-    return {k: _resolve(v, ctx) for k, v in ctx.items()}
+    out = {k: _resolve(v, ctx) for k, v in ctx.items()}
+    # The role resolves anthropic_wif_allowed_peer_users to uids on the host (id -u).
+    out.setdefault("anthropic_wif_allowed_peer_uids", [982])
+    return out
 
 
 def _litellm(name, trim=True, **over):
@@ -173,14 +176,14 @@ def test_a_route_without_a_workspace_id_is_not_configured(tmp_path):
 
 
 def test_the_rendered_forwarder_config_passes_the_forwarders_validator(tmp_path):
-    v = _wif_vars()
+    v = _wif_vars(anthropic_wif_allowed_peer_uids=[982])     # as the deploy resolves them
     text = _env().from_string((ROLE / "templates/config.json.j2").read_text()).render(**v)
     p = tmp_path / "config.json"
     p.write_text(text)
     cfg = wif.load_config(str(p), environ={})
     assert {r.name: r.workspace_id for r in cfg.routes} == {
         "production": "wrkspc_PROD", "eval": "wrkspc_EVAL"}
-    assert cfg.issuer == "https://wif.lamware.internal" and cfg.allowed_peer_uids == (0,)
+    assert cfg.issuer == "https://wif.lamware.internal" and cfg.allowed_peer_uids == (982,)
 
 
 def test_the_validator_would_refuse_a_model_on_both_routes(tmp_path):
@@ -218,15 +221,48 @@ def test_the_units_get_the_key_only_through_loadcredential(unit):
     assert "User={{ anthropic_wif_user }}" in lines and "NoNewPrivileges=yes" in lines
 
 
-def test_the_role_runs_before_litellm_in_site_yml():
-    play = yaml.safe_load((ROOT / "ansible/site.yml").read_text())
-    roles = [r["role"] if isinstance(r, dict) else r
-             for p in play for r in (p.get("roles") or [])]
-    assert roles.index("anthropic-wif") < roles.index("litellm")
-
-
 def test_by_default_there_is_no_local_to_cloud_fallback_entry():
     """ADR-038 (decided 2026-11-28): a failing local model fails unless the operator
     sets litellm_local_cloud_fallback; without it, no haiku-fallback entry exists."""
     names = [n for n, _ in _cloud_entries(litellm_anthropic_wif_routes=["production", "eval"])]
     assert "haiku-fallback" not in names and len(names) == 13, names
+
+
+# --- #602: LiteLLM runs as the litellm account, so that is the forwarder's caller ----
+
+def test_the_forwarder_admits_the_litellm_account_by_name_and_not_root():
+    """It admitted uid 0 only; once LiteLLM ran as litellm every cloud call got 403
+    "local uid 982 is not in allowed_peer_uids" (2026-12-20, report 4b5729be5066)."""
+    v = _wif_vars()
+    assert v["anthropic_wif_allowed_peer_users"] == ["litellm"]
+    raw = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert "anthropic_wif_allowed_peer_uids" not in raw, "uids are resolved on the host, never typed"
+
+
+def test_the_role_resolves_the_names_and_refuses_a_missing_account():
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    names = [t.get("name", "") for t in tasks]
+    look = tasks[names.index("Look up the accounts allowed to call the forwarder")]
+    assert look["ansible.builtin.command"]["argv"][:3] == ["id", "-u", "--"]
+    assert names.index("Refuse to deploy if an allowed account does not exist") \
+        < names.index("Resolve them to uids") < names.index("Deploy the forwarder config")
+
+
+def test_site_deploys_litellm_before_the_forwarder():
+    """The forwarder's caller is an account the litellm role creates."""
+    plays = yaml.safe_load((ROOT / "ansible/site.yml").read_text())
+    roles = [r["role"] if isinstance(r, dict) else r for p in plays for r in p.get("roles", [])]
+    assert roles.index("litellm") < roles.index("anthropic-wif")
+
+
+def test_the_deploy_probes_refusal_by_caller_and_by_model_as_the_right_accounts():
+    """The wrong-model probe ran as root; once root was refused (2026-12-20) it hit the
+    peer refusal before the model was read and failed the deploy. Root now probes the
+    peer refusal; the admitted account probes the model refusal."""
+    tasks = {t.get("name"): t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
+    peer = tasks["Probe each route refuses a caller it does not admit (root)"]
+    assert "'allowed_peer_uids' not in" in peer["failed_when"] and peer["ansible.builtin.uri"]["status_code"] == 403
+    model = tasks["Probe each route refuses the other workspace's model"]
+    argv = model["ansible.builtin.command"]["argv"]
+    assert argv[:5] == ["runuser", "-u", "{{ anthropic_wif_allowed_peer_users | first }}", "--", "curl"]
+    assert "'allowed_models' not in" in model["failed_when"] and "!= '403'" in model["failed_when"]

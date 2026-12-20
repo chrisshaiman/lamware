@@ -223,13 +223,6 @@
     - role: llama-cpp
       tags: [llama-cpp]
 
-    # 10a-2. Claude API forwarder with Workload Identity Federation — no API key on
-    #        the host; LiteLLM's Anthropic entries use it when
-    #        litellm_anthropic_wif_routes lists their route (ADR-033). Before litellm, so the
-    #        routes listen before LiteLLM is pointed at them. Off by default.
-    - role: anthropic-wif
-      tags: [anthropic-wif]
-
     # 10a-3. llm-stub — loopback stand-in model behind LiteLLM's `stub` alias and
     #        the `stub` LLM profile: valid, fixed replies for permission phases and
     #        coverage runs (ADR-036). Before litellm, which routes to it.
@@ -239,6 +232,14 @@
     # 10b. LiteLLM proxy — routes all Claude API calls through local proxy
     - role: litellm
       tags: [litellm]
+
+    # 10b-1. Claude API forwarder with Workload Identity Federation — no API key on
+    #        the host; LiteLLM's Anthropic entries use it when
+    #        litellm_anthropic_wif_routes lists their route (ADR-033). After litellm:
+    #        it admits only the litellm account, which that role creates (#602).
+    #        LiteLLM starts without it; its cloud calls wait for the routes. Off by default.
+    - role: anthropic-wif
+      tags: [anthropic-wif]
 
     # 10b-2. The old loopback forwarder (ADR-026) — REMOVED. This role now tears it
     #        down; its eval arms use the anthropic-wif eval route (ADR-034).
