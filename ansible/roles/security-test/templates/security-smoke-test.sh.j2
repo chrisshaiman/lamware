@@ -16,6 +16,8 @@ WG_URL="{{ security_test_wg_url }}"
 KC_URL="{{ security_test_keycloak_url }}"
 DOMAIN="{{ security_test_domain }}"
 NUCLEI="{{ security_test_install_dir }}/nuclei"
+NUCLEI_TEMPLATES="{{ security_test_nuclei_templates_dir }}"
+NUCLEI_RESOLVERS="{{ security_test_install_dir }}/nuclei-resolvers.txt"
 NTFY_URL="{{ ntfy_url }}/{{ ntfy_topic }}"
 {# `| default(false)` only substitutes when UNDEFINED — a defined string
    "false" sails straight through and is truthy, so `-e ntfy_enabled=false`
@@ -182,21 +184,25 @@ fi
 # Test 8: Nuclei quick scan
 # -------------------------------------------------------------------------
 echo "[8/41] Nuclei misconfig scan..."
-if [ -x "$NUCLEI" ]; then
+if [ -x "$NUCLEI" ] && [ -d "$NUCLEI_TEMPLATES/http" ]; then
     NUCLEI_OUT="$RESULTS_DIR/nuclei-$(date +%Y%m%d-%H%M%S).txt"
     # $WG_URL, not $API_URL. After #604 the public address serves no TLS, and a
     # scanner pointed at a dead address reports zero findings — a false pass
     # that looks identical to a clean scan. Scan where the app actually is.
-    "$NUCLEI" -u "$WG_URL" -t http/ -severity high,critical -timeout 10 \
-        -silent -no-color -o "$NUCLEI_OUT" 2>/dev/null
+    # The pinned templates only, no update check (-duc), no out-of-band callback
+    # server (-ni), the host's resolver (-r): nothing but the target is contacted.
+    "$NUCLEI" -u "$WG_URL" -t "$NUCLEI_TEMPLATES/http/" -duc -ni -r "$NUCLEI_RESOLVERS" \
+        -severity high,critical -timeout 10 -silent -no-color -o "$NUCLEI_OUT" 2>/dev/null
     NUCLEI_FINDINGS=$(wc -l < "$NUCLEI_OUT" 2>/dev/null || echo "0")
     if [ "$NUCLEI_FINDINGS" -eq 0 ]; then
         pass "Nuclei: no high/critical findings"
     else
         fail "Nuclei: $NUCLEI_FINDINGS high/critical finding(s) — see $NUCLEI_OUT"
     fi
-else
+elif [ ! -x "$NUCLEI" ]; then
     fail "Nuclei binary not found at $NUCLEI"
+else
+    fail "Nuclei templates not found at $NUCLEI_TEMPLATES/http (scan is blind)"
 fi
 
 # =============================================================================

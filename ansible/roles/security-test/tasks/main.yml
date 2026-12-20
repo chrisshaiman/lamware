@@ -38,6 +38,7 @@
       ansible.builtin.get_url:
         url: "{{ security_test_nuclei_release_base }}/v{{ security_test_nuclei_version }}/nuclei_{{ security_test_nuclei_version }}_linux_amd64.zip"
         dest: "{{ security_test_nuclei_tmp.path }}/nuclei.zip"
+        checksum: "sha256:{{ security_test_nuclei_sha256 }}"
         mode: "0600"
 
     - name: Install unzip
@@ -62,6 +63,102 @@
         path: "{{ security_test_nuclei_tmp.path }}"
         state: absent
       when: security_test_nuclei_tmp.path is defined
+
+# --- nuclei templates: pinned, checksummed, pruned, never fetched at run time ---------
+
+- name: Install the template pruner (root only)
+  ansible.builtin.copy:
+    src: prune-nuclei-templates.py
+    dest: "{{ security_test_install_dir }}/prune-nuclei-templates.py"
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Read the installed templates' marker
+  ansible.builtin.slurp:
+    src: "{{ security_test_nuclei_templates_dir }}/.lamware-pinned"
+  register: security_test_templates_marker
+  failed_when: false
+
+- name: Install the pinned nuclei templates
+  vars:
+    _marker: >-
+      {{ security_test_nuclei_templates_version }} {{ security_test_nuclei_templates_sha256 }}
+      prune-{{ security_test_nuclei_prune_rev }}
+  when: (security_test_templates_marker.content | default('') | b64decode | trim) != (_marker | trim)
+  block:
+    - name: Create a private directory for the templates download
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: lamware-nuclei-templates-
+      register: security_test_templates_tmp
+
+    - name: Download the templates release
+      ansible.builtin.get_url:
+        url: "{{ security_test_nuclei_templates_base }}/v{{ security_test_nuclei_templates_version }}.tar.gz"
+        dest: "{{ security_test_templates_tmp.path }}/templates.tar.gz"
+        checksum: "sha256:{{ security_test_nuclei_templates_sha256 }}"
+        mode: "0600"
+
+    - name: Create the staging directory
+      ansible.builtin.file:
+        path: "{{ security_test_templates_tmp.path }}/tree"
+        state: directory
+        mode: "0700"
+
+    - name: Unpack the templates
+      ansible.builtin.unarchive:
+        src: "{{ security_test_templates_tmp.path }}/templates.tar.gz"
+        dest: "{{ security_test_templates_tmp.path }}/tree"
+        remote_src: true
+        extra_opts: [--strip-components=1, --no-same-owner]
+
+    - name: Remove the templates that send requests to other hosts
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ security_test_install_dir }}/prune-nuclei-templates.py", "{{ security_test_templates_tmp.path }}/tree"]
+      register: security_test_prune
+      changed_when: true
+
+    - name: Write the marker
+      ansible.builtin.copy:
+        dest: "{{ security_test_templates_tmp.path }}/tree/.lamware-pinned"
+        content: "{{ _marker | trim }}\n"
+        mode: "0644"
+
+    - name: Remove the previously installed templates
+      ansible.builtin.file:
+        path: "{{ security_test_nuclei_templates_dir }}"
+        state: absent
+
+    - name: Put the new templates in place
+      ansible.builtin.command:
+        argv: [mv, -T, "{{ security_test_templates_tmp.path }}/tree", "{{ security_test_nuclei_templates_dir }}"]
+      changed_when: true
+
+    - name: Make the templates root's, readable by nobody else
+      ansible.builtin.file:
+        path: "{{ security_test_nuclei_templates_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+  always:
+    - name: Remove the templates download directory
+      ansible.builtin.file:
+        path: "{{ security_test_templates_tmp.path }}"
+        state: absent
+      when: security_test_templates_tmp.path is defined
+
+# nuclei's own resolver list is public resolvers (8.8.8.8, 1.1.1.1, ...); this
+# sends its lookups to the host's resolver instead.
+- name: Point nuclei at the host's resolver
+  ansible.builtin.copy:
+    dest: "{{ security_test_install_dir }}/nuclei-resolvers.txt"
+    content: "127.0.0.53:53\n"
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Deploy security smoke test script
   ansible.builtin.template:

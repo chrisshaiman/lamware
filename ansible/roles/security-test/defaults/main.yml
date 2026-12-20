@@ -18,6 +18,20 @@ security_test_wg_url: "https://{{ wireguard_address | ansible.utils.ipaddr('addr
 security_test_wg_address: "{{ wireguard_address | ansible.utils.ipaddr('address') }}"
 security_test_keycloak_url: "http://127.0.0.1:{{ keycloak_port | default(8080) }}/auth"
 security_test_nuclei_version: "3.8.0"
+# From the release's nuclei_<version>_checksums.txt. The binary runs as root.
+security_test_nuclei_sha256: "cd4ea43c88b50af8ab96eb6ad3fb4debd8e9d51efaff4d4c2d99106041578943"
+
+# The templates, pinned like the binary. nuclei used to fetch them itself, as
+# root, at run time, unpinned, into /root/nuclei-templates. Bump version and
+# checksum together; the archive is GitHub's tag archive (stable checksum,
+# checked twice 2026-12-20). The role prunes templates that call other hosts
+# (files/prune-nuclei-templates.py).
+security_test_nuclei_templates_version: "10.5.4"
+security_test_nuclei_templates_sha256: "403b5f3f23386ff59f044f374206125f75d8f777af844c53af12e498a8dc88e2"
+security_test_nuclei_templates_base: "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags"
+security_test_nuclei_templates_dir: "{{ security_test_install_dir }}/nuclei-templates"
+# Changes when the prune rules change, so an installed tree is re-pruned.
+security_test_nuclei_prune_rev: "1"
 
 # Split out to keep the get_url line inside the 160-char lint limit. A folded
 # scalar (`>-`) would join its lines with SPACES and corrupt the URL.
