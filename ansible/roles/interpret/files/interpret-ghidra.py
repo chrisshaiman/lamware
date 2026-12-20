@@ -3135,6 +3135,26 @@ def single_shot_completion(use_local: bool, anthropic_client, http_client,
     return text, usage
 
 
+# The summary fields the system prompt requires, with their types. An empty list is
+# valid (a sample can have no IOCs); a missing field or a wrong type is not (#946:
+# the model returned one JSON object holding only executive_summary, with MITRE IDs,
+# IOCs and severity as prose inside it; it parsed, and nothing noticed).
+SUMMARY_REQUIRED_FIELDS: dict[str, type] = {
+    "executive_summary": str,
+    "severity": str,
+    "key_findings": list,
+    "iocs": list,
+    "mitre_techniques": list,
+}
+
+
+def missing_summary_fields(summary: dict[str, Any]) -> list[str]:
+    """Required fields absent or of the wrong type, in the prompt's order."""
+    return [k for k, t in SUMMARY_REQUIRED_FIELDS.items()
+            if not isinstance(summary.get(k), t)
+            or (t is str and not summary.get(k, "").strip())]
+
+
 def run_summarize(client: anthropic.Anthropic, report: dict[str, Any], config: dict[str, Any],
                   http_client: httpx.Client | None = None,
                   openai_base: str = "", api_key: str = "") -> None:
@@ -3367,22 +3387,47 @@ def run_summarize(client: anthropic.Anthropic, report: dict[str, Any], config: d
                      "delimiters.\n"
                    + wrap_untrusted(strip_control_chars("\n".join(parts))))
 
-    try:
+    def ask(prompt: str) -> tuple[str, dict, str]:
         if _needs_openai_leg(model) and openai_base and http_client is not None:
-            text, usage, stop = summarize_via_openai_leg(
+            return summarize_via_openai_leg(
                 http_client, openai_base, api_key or "", model,
-                CACHED_SUMMARY_SYSTEM, prompt_text, max_tokens, label="summary")
-        else:
-            response = client.messages.create(
-                model=model,
-                max_tokens=max_tokens,
-                system=CACHED_SUMMARY_SYSTEM,
-                messages=[{"role": "user", "content": prompt_text}],
-            )
-            text = "".join(b.text for b in response.content if b.type == "text")
-            usage = usage_from_response(response)
-            stop = response.stop_reason or ""
+                CACHED_SUMMARY_SYSTEM, prompt, max_tokens, label="summary")
+        response = client.messages.create(
+            model=model,
+            max_tokens=max_tokens,
+            system=CACHED_SUMMARY_SYSTEM,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        return ("".join(b.text for b in response.content if b.type == "text"),
+                usage_from_response(response), response.stop_reason or "")
+
+    try:
+        text, usage, stop = ask(prompt_text)
         summary = parse_final_response(text)
+        missing = ([] if stop == "max_tokens" or summary.get("parse_note")
+                   else missing_summary_fields(summary))
+        if missing:
+            # One corrective retry (#946). Stateless, so both routes take it: the same
+            # prompt plus a note naming the fields. Its usage is added to the stage's
+            # (CLAUDE.md §10), whatever comes back.
+            retry_prompt = (prompt_text + "\n\nYour previous reply was not a complete "
+                            "answer: it lacked these required JSON fields, or gave them the "
+                            "wrong type: " + ", ".join(missing) + ". Reply with ONE JSON "
+                            "object containing every field the instructions list, each as a "
+                            "top-level key with the stated type. Do not put fields inside "
+                            "executive_summary's text.")
+            text2, usage2, stop2 = ask(retry_prompt)
+            add_usage(usage, usage2)
+            retried = parse_final_response(text2)
+            still = ([] if stop2 == "max_tokens" or retried.get("parse_note")
+                     else missing_summary_fields(retried))
+            if not retried.get("parse_note") and stop2 != "max_tokens" and not still:
+                summary, stop = retried, stop2
+                summary["retried_for_missing_fields"] = missing
+            else:
+                summary["schema_note"] = (
+                    "Required summary fields missing after one corrective retry: "
+                    + ", ".join(still or missing) + ". The structured indicators are incomplete.")
         summary["stop_reason"] = stop
         if stop == "max_tokens":
             # Cut off: whatever parsed is partial. Say so, so the pipeline records the

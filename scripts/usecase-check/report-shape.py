@@ -55,6 +55,7 @@ def predicates(report: dict, report_dir: str) -> dict[str, bool]:
         # truncated reply and passed (#908).
         "summary.executive": (_nonempty(g("executive_summary", "executive_summary"))
                               and not g("executive_summary", "parse_note")
+                              and not g("executive_summary", "schema_note")
                               and not g("executive_summary", "error")),
         "iocs.extracted": _nonempty(r.get("extracted_iocs")),
         "mitre.mapped": _nonempty(r.get("mitre_mapping")),
