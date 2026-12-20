@@ -253,3 +253,16 @@ def test_site_deploys_litellm_before_the_forwarder():
     plays = yaml.safe_load((ROOT / "ansible/site.yml").read_text())
     roles = [r["role"] if isinstance(r, dict) else r for p in plays for r in p.get("roles", [])]
     assert roles.index("litellm") < roles.index("anthropic-wif")
+
+
+def test_the_deploy_probes_refusal_by_caller_and_by_model_as_the_right_accounts():
+    """The wrong-model probe ran as root; once root was refused (2026-12-20) it hit the
+    peer refusal before the model was read and failed the deploy. Root now probes the
+    peer refusal; the admitted account probes the model refusal."""
+    tasks = {t.get("name"): t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
+    peer = tasks["Probe each route refuses a caller it does not admit (root)"]
+    assert "'allowed_peer_uids' not in" in peer["failed_when"] and peer["ansible.builtin.uri"]["status_code"] == 403
+    model = tasks["Probe each route refuses the other workspace's model"]
+    argv = model["ansible.builtin.command"]["argv"]
+    assert argv[:5] == ["runuser", "-u", "{{ anthropic_wif_allowed_peer_users | first }}", "--", "curl"]
+    assert "'allowed_models' not in" in model["failed_when"] and "!= '403'" in model["failed_when"]
