@@ -19,8 +19,14 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStartPre=-/usr/bin/podman rm -f llamacpp
+# Host network, loopback only, as a dedicated non-root account (ADR-020 egress
+# chains): no podman bridge, so no CNI rules (podman re-inserted CNI-FORWARD, accept
+# everything from the container, above lamware's FORWARD chain at every start), no
+# DNAT (#580's orphaned-DNAT class), no forwarding path. It ran as host root
+# (rootful podman, no user namespace) while parsing detonation screenshots.
 ExecStart=/usr/bin/podman run --rm --name llamacpp \
-    -p 127.0.0.1:{{ llamacpp_port }}:{{ llamacpp_port }} \
+    --network=host \
+    --user {{ _llamacpp_uid }}:{{ _llamacpp_gid }} \
     --memory={{ llamacpp_memory }} \
     --cap-drop=ALL \
     --security-opt=no-new-privileges \
@@ -29,7 +35,7 @@ ExecStart=/usr/bin/podman run --rm --name llamacpp \
     {{ llamacpp_image }} \
     -m /models/{{ llamacpp_model_file }} \
     --mmproj /models/{{ llamacpp_mmproj_file }} \
-    --host 0.0.0.0 \
+    --host 127.0.0.1 \
     --port {{ llamacpp_port }} \
     --api-key-file /run/llamacpp-api-key \
     --threads {{ llamacpp_threads }} \

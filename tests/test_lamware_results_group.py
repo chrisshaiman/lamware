@@ -114,7 +114,7 @@ def _run35(tmp, *, report_ok=True, pay_ok=True, without_group_reads=False, priv_
                                         ntfy_data_dir=str(tmp / "notify"))
     (tmp / "notify").mkdir()
     (tmp / "notify" / "latest-digest.json").write_text("{}")
-    body = out[out.index('echo "[35/39]'):out.index('echo "[36/39]')]
+    body = out[out.index('echo "[35/40]'):out.index('echo "[36/40]')]
     rep = tmp / "reports" / "r1"
     rep.mkdir(parents=True)
     os.chmod(rep, 0o750)

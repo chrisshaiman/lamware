@@ -63,6 +63,24 @@
       trail would record thinking=0 on every turn.
     quiet: true
 
+- name: Create the llamacpp account (the server runs as it, not as root)
+  ansible.builtin.user:
+    name: "{{ llamacpp_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    home: /nonexistent
+
+- name: Read the llamacpp account's ids (the container runs by number)
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ llamacpp_user }}"
+
+- name: Remember them for the unit
+  ansible.builtin.set_fact:
+    _llamacpp_uid: "{{ ansible_facts.getent_passwd[llamacpp_user][1] }}"
+    _llamacpp_gid: "{{ ansible_facts.getent_passwd[llamacpp_user][2] }}"
+
 - name: Create /etc/lamware
   ansible.builtin.file:
     path: /etc/lamware
@@ -86,6 +104,15 @@
     owner: root
     group: pipeline
     mode: "0640"
+
+- name: The llamacpp account may read the API key (the server loads it as that account)
+  ansible.posix.acl:
+    path: "{{ llamacpp_auth_file }}"
+    entity: "{{ llamacpp_user }}"
+    etype: user
+    permissions: r
+    follow: false
+    state: present
 
 - name: Read the llama.cpp API key for this role's own probes
   ansible.builtin.slurp:
@@ -119,6 +146,11 @@
     state: started
     daemon_reload: true
 
+# The unit change restarts the server through the handler; run it now, so every probe
+# below tests the server the new unit started, not the one it replaced.
+- name: Restart llama-cpp now if its unit changed
+  ansible.builtin.meta: flush_handlers
+
 - name: Wait for the llama.cpp API (model mmap takes minutes on a cold page cache)
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ llamacpp_port }}/health"
@@ -127,6 +159,28 @@
   retries: 60
   delay: 10
   until: _llamacpp_up.status == 200
+
+# Off the bridge, nothing re-inserts podman's CNI-FORWARD jump; but the one inserted
+# while llama.cpp was bridged (at the last boot) stays above lamware's FORWARD chain
+# until something moves it. Reload lamware's chains with the networking role's own
+# loader and files (atomic, idempotent), when that role has installed them.
+- name: Check for lamware's egress and forward chains (networking role)
+  ansible.builtin.stat:
+    path: /etc/iptables/lamware-egress-forward.v4
+  register: _llamacpp_chains_file
+
+- name: Put lamware's chains back at rule 1 after the restart, both families
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/lamware-apply-chain-first
+      - "{{ item }}"
+      - "/etc/iptables/lamware-egress-forward.{{ 'v4' if item == 'iptables' else 'v6' }}"
+      - "OUTPUT:{{ networking_egress_chain | default('LAMWARE-EGRESS') }}:-o {{ ansible_default_ipv4.interface | mandatory }}"
+      - "FORWARD:{{ networking_forward_chain | default('LAMWARE-FORWARD') }}"
+  register: _llamacpp_chains_reassert
+  changed_when: "'unchanged' not in _llamacpp_chains_reassert.stdout"
+  loop: [iptables, ip6tables]
+  when: _llamacpp_chains_file.stat.exists
 
 # --- Verification -------------------------------------------------------------
 # RUNTIME verification, deliberately. A previous timeout fix (#218) was guarded

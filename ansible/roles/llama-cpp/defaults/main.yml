@@ -104,3 +104,6 @@ llamacpp_reasoning_format_choices: [none, deepseek, deepseek-legacy]
 # root reads it for the container and LiteLLM, the pipeline group for the eval
 # runner's /props read; no other account can.
 llamacpp_auth_file: /etc/lamware/llamacpp-api-key
+
+# The account llama-server runs as (host network, loopback only).
+llamacpp_user: llamacpp
