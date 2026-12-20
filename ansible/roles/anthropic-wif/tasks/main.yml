@@ -93,6 +93,31 @@
     group: "{{ anthropic_wif_user }}"
     mode: "0640"
 
+# The forwarder admits callers by the uid of the connecting socket. Names here,
+# numbers there: a uid typed into a default would silently name whoever got that
+# number on another host.
+- name: Look up the accounts allowed to call the forwarder
+  ansible.builtin.command:
+    argv: [id, -u, --, "{{ item }}"]
+  loop: "{{ anthropic_wif_allowed_peer_users }}"
+  register: _wif_peers
+  changed_when: false
+  failed_when: false
+
+- name: Refuse to deploy if an allowed account does not exist
+  ansible.builtin.assert:
+    that: _wif_missing | length == 0
+    fail_msg: >-
+      anthropic_wif_allowed_peer_users names accounts that do not exist: {{ _wif_missing }}.
+      Deploy the role that creates them first (litellm creates the litellm account).
+    quiet: true
+  vars:
+    _wif_missing: "{{ _wif_peers.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+
+- name: Resolve them to uids
+  ansible.builtin.set_fact:
+    anthropic_wif_allowed_peer_uids: "{{ _wif_peers.results | map(attribute='stdout') | map('int') | list }}"
+
 - name: Deploy the forwarder config
   ansible.builtin.template:
     src: config.json.j2
