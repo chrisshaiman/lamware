@@ -217,7 +217,13 @@ def test_force_final_on_the_dotnet_path_salvages_with_usage(monkeypatch):
     assert final["type"] == "final" and "error" not in final["analysis"]
     assert final["tool_calls_used"] == 2
     assert final["usage"] == {"input_tokens": 30, "output_tokens": 15, **NO_CACHE}
-    assert "tools" not in requests[-1], "the cloud forced final must not offer tools"
+    # The final keeps the loop's prefix (system AND tools) and disables tools with
+    # tool_choice "none". Dropping the tools block invalidated every earlier thinking
+    # block (400 "bound to a different conversation"), and LiteLLM retried with all
+    # thinking stripped (2026-12-20).
+    final_req, loop_req = requests[-1], requests[0]
+    assert final_req.get("tool_choice") == {"type": "none"}, "the final must not be able to call a tool"
+    assert final_req["tools"] == loop_req["tools"] and final_req["system"] == loop_req["system"]
 
 
 def test_the_local_conclusion_keeps_the_loops_tool_block(monkeypatch):
