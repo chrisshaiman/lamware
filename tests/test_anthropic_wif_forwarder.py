@@ -240,6 +240,14 @@ class _Upstream(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(out)
             return
+        if getattr(cls, "message_error", None):
+            out = json.dumps(cls.message_error).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("request-id", "req_011ERR")
+            self.end_headers()
+            self.wfile.write(out)
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("request-id", "req_011TEST\tforged=1")
@@ -254,6 +262,7 @@ class _Upstream(BaseHTTPRequestHandler):
 def stack(tmp_path, key_file):
     _Upstream.received = []
     _Upstream.exchange_status = 200
+    _Upstream.message_error = None
     _Upstream.pub = wif.load_signing_key(str(key_file)).public_key()
     up = ThreadingHTTPServer(("127.0.0.1", 0), _Upstream)
     threading.Thread(target=up.serve_forever, daemon=True).start()
@@ -403,3 +412,41 @@ def test_a_model_repeated_within_one_route_is_allowed(tmp_path, key_file):
                "allowed_models": [PROD_MODEL, PROD_MODEL]}]
     assert _config(tmp_path, key_file, routes=routes).routes[0].allowed_models == (
         PROD_MODEL, PROD_MODEL)
+
+
+# --- an upstream error is logged with its reason, and passed through unchanged -------
+
+ERR = {"type": "error", "error": {"type": "invalid_request_error",
+                                  "message": "messages.7.content.0: Invalid `signature` in `thinking` block"}}
+
+
+def test_an_upstream_error_reaches_the_caller_unchanged_and_its_reason_is_logged(stack, caplog):
+    ports, _, _ = stack
+    _Upstream.message_error = ERR
+    with caplog.at_level("INFO", logger=wif.log.name):
+        status, data = _post(ports["production"], "/v1/messages", _msg(PROD_MODEL))
+    assert status == 400 and json.loads(data) == ERR
+    lines = [r.getMessage() for r in caplog.records if "event=upstream_error" in r.getMessage()]
+    assert len(lines) == 1, lines
+    assert "status=400" in lines[0] and "request_id=req_011ERR" in lines[0]
+    assert "type=invalid_request_error" in lines[0] and "Invalid `signature` in `thinking` block" in lines[0]
+
+
+def test_a_successful_reply_logs_no_error(stack, caplog):
+    ports, _, _ = stack
+    with caplog.at_level("INFO", logger=wif.log.name):
+        status, _ = _post(ports["production"], "/v1/messages", _msg(PROD_MODEL))
+    assert status == 200
+    assert not [r for r in caplog.records if "event=upstream_error" in r.getMessage()]
+
+
+@pytest.mark.parametrize("body, want", [
+    (json.dumps({"error": {"type": "overloaded_error", "message": "Overloaded"}}).encode(),
+     ("overloaded_error", "Overloaded")),
+    (json.dumps({"error": {"type": "invalid_request_error", "message": "x" * 1000}}).encode(),
+     ("invalid_request_error", "x" * 300 + "…")),
+    (b"<html>bad gateway</html>", ("unparsed", "<html>bad gateway</html>")),
+    (b"", ("unparsed", "")),
+])
+def test_the_error_reason_is_parsed_and_cut_short(body, want):
+    assert wif.upstream_error(body) == want

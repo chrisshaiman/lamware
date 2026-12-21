@@ -555,16 +555,51 @@ class ForwarderHandler(BaseHTTPRequestHandler):
                 if name.lower() not in HOP_BY_HOP:
                     self.send_header(name, value)
             self.end_headers()
+            # An error reply is kept (its head only) to log what upstream said; the
+            # caller still gets it byte for byte. Success bodies are never kept.
+            head = bytearray()
             while chunk := resp.read1(65536):
+                if resp.status >= 400 and len(head) < ERROR_BODY_KEEP:
+                    head += chunk[:ERROR_BODY_KEEP - len(head)]
                 self.wfile.write(chunk)
                 self.wfile.flush()
             log.info("event=forwarded route=%s path=%s model=%s status=%d request_id=%s",
                      self.server.route.name, path.path, model, resp.status, _request_id(resp))
+            if resp.status >= 400:
+                etype, message = upstream_error(bytes(head))
+                log.warning("event=upstream_error route=%s model=%s status=%d request_id=%s "
+                            "type=%s message=%r", self.server.route.name, model, resp.status,
+                            _request_id(resp), etype, message)
         except OSError as exc:
             log.warning("event=client_or_upstream_dropped path=%s model=%s request_id=%s error=%s",
                         path.path, model, _request_id(resp), exc)
         finally:
             conn.close()
+
+
+ERROR_BODY_KEEP = 4096
+ERROR_MESSAGE_MAX = 300
+
+
+def upstream_error(body: bytes) -> tuple[str, str]:
+    """(type, message) of an Anthropic error body, the message cut to 300 chars.
+
+    LiteLLM retries some 400s itself, rewriting the request (it strips every
+    thinking block on an invalid-thinking-block error, renames tool_use ids on an
+    id-pattern error), and answers the caller 200. Upstream's reason was then
+    recorded nowhere: one 400 per cloud run went unexplained (2026-12-20). The
+    message names fields and limits, not request content; it is cut short anyway,
+    and only error replies are read.
+    """
+    try:
+        err = json.loads(body).get("error") or {}
+        etype, message = str(err.get("type", "?")), str(err.get("message", ""))
+    except (ValueError, AttributeError):
+        etype, message = "unparsed", body[:ERROR_MESSAGE_MAX].decode("utf-8", "replace")
+    message = " ".join(message.split())
+    if len(message) > ERROR_MESSAGE_MAX:
+        message = message[:ERROR_MESSAGE_MAX] + "…"
+    return etype, message
 
 
 # ------------------------------------------------------------------------------ check
