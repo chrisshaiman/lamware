@@ -240,6 +240,14 @@ class _Upstream(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(out)
             return
+        if getattr(cls, "evil_header", False):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("request-id", "req_011EVIL")
+            self.send_header("x-evil", "a\x01b")
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}')
+            return
         if getattr(cls, "message_error", None):
             out = json.dumps(cls.message_error).encode()
             self.send_response(400)
@@ -263,6 +271,7 @@ def stack(tmp_path, key_file):
     _Upstream.received = []
     _Upstream.exchange_status = 200
     _Upstream.message_error = None
+    _Upstream.evil_header = False
     _Upstream.pub = wif.load_signing_key(str(key_file)).public_key()
     up = ThreadingHTTPServer(("127.0.0.1", 0), _Upstream)
     threading.Thread(target=up.serve_forever, daemon=True).start()
@@ -450,3 +459,37 @@ def test_a_successful_reply_logs_no_error(stack, caplog):
 ])
 def test_the_error_reason_is_parsed_and_cut_short(body, want):
     assert wif.upstream_error(body) == want
+
+
+# --- an upstream header that is not exactly one header line is dropped ----------------
+
+@pytest.mark.parametrize("name, value, ok", [
+    ("content-type", "application/json", True),
+    ("request-id", "req_011", True),
+    ("x-tab", "a\tb", True),                  # tab is allowed in a value (RFC 9110)
+    ("x-split", "a\r\nset-cookie: s=1", False),
+    ("x-lf", "a\nb", False),
+    ("x-ctl", "a\x01b", False),
+    ("x-del", "a\x7fb", False),
+    ("bad name", "v", False),
+    ("x:colon", "v", False),
+    ("", "v", False),
+])
+def test_header_is_safe(name, value, ok):
+    assert wif.header_is_safe(name, value) is ok
+
+
+def test_an_unsafe_upstream_header_is_dropped_and_the_rest_pass(stack, caplog):
+    ports, _, _ = stack
+    _Upstream.evil_header = True
+    conn = http.client.HTTPConnection("127.0.0.1", ports["production"], timeout=10)
+    with caplog.at_level("INFO", logger=wif.log.name):
+        conn.request("POST", "/v1/messages", body=json.dumps(_msg(PROD_MODEL)).encode(),
+                     headers={"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        body = resp.read()
+    conn.close()
+    assert resp.status == 200 and json.loads(body) == {"ok": True}
+    assert resp.getheader("x-evil") is None
+    assert resp.getheader("request-id") == "req_011EVIL" and resp.getheader("content-type") == "application/json"
+    assert any("event=upstream_header_dropped name='x-evil'" in r.getMessage() for r in caplog.records)

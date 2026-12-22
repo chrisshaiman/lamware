@@ -40,6 +40,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import socket
 import ssl
 import struct
@@ -552,8 +553,12 @@ class ForwarderHandler(BaseHTTPRequestHandler):
         try:
             self.send_response(resp.status, resp.reason)
             for name, value in resp.getheaders():
-                if name.lower() not in HOP_BY_HOP:
-                    self.send_header(name, value)
+                if name.lower() in HOP_BY_HOP:
+                    continue
+                if not header_is_safe(name, value):
+                    log.warning("event=upstream_header_dropped name=%r", name[:64])
+                    continue
+                self.send_header(name, value)
             self.end_headers()
             # An error reply is kept (its head only) to log what upstream said; the
             # caller still gets it byte for byte. Success bodies are never kept.
@@ -575,6 +580,21 @@ class ForwarderHandler(BaseHTTPRequestHandler):
                         path.path, model, _request_id(resp), exc)
         finally:
             conn.close()
+
+
+# A header line ends at CR or LF; one inside a name or value written back out would
+# start a new header (or the body) in the reply LiteLLM reads. http.server's
+# send_header writes what it is given, so the forwarder checks. The upstream is
+# api.anthropic.com over TLS, so this is defence in depth (CodeQL
+# py/http-response-splitting, alerts 11/12, 17/18).
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+_UNSAFE_VALUE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
+
+
+def header_is_safe(name: str, value: str) -> bool:
+    """True when the header can be written back out as exactly one header line:
+    a token name (RFC 9110) and a value with no control character but tab."""
+    return bool(_HEADER_NAME.fullmatch(name)) and not _UNSAFE_VALUE.search(value)
 
 
 ERROR_BODY_KEEP = 4096
