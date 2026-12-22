@@ -1,0 +1,19 @@
+# Known vulnerabilities CI's dependency audit accepts, each for a stated reason and a
+# limited time. Read by scripts/pip_audit_gate.py, which fails CI when an entry has
+# expired, when a fixed release appears for it, when it matches nothing, or when
+# its `unreachable_unless` pattern shows up in the repository's Python.
+#
+# Add an entry only for an advisory with NO fixed release that lamware cannot reach,
+# and say why. Accepting a fixable advisory is not what this file is for: upgrade.
+
+[[exception]]
+id = "GHSA-rr9w-vmjp-9cg9"
+package = "pillow"
+expires = "2027-01-21"
+unreachable_unless = "ImageMath"
+reason = """
+CVE-2026-137940, published 2026-12-22, no fixed release (pillow <= 13.0.0). A crafted
+mode-I TIFF can crash ImageMath's integer divide/modulo (INT32_MIN / -1). Lamware never
+calls ImageMath (pdf-generation and screenshot-analysis pin pillow 13.0.0), so the flaw
+is not reachable. Accepted by the operator 2026-12-21; remove when Pillow ships a fix.
+"""
