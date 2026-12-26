@@ -81,7 +81,7 @@ def _run41(tmp, *, uid="982", child_uid="982", cfg=GOOD["cfg"], env=GOOD["env"],
     j = jinja2.Environment()  # noqa: S701 - shell
     j.filters["bool"] = bool
     body = j.from_string(SMOKE).render()
-    body = body[body.index('echo "[41/41]'):body.index("# Summary + ntfy alert on failure")]
+    body = body[body.index('echo "[41/42]'):body.index("# Summary + ntfy alert on failure")]
     for p, u in (("4242", uid), ("4300", child_uid)):
         d = tmp / "proc" / p
         d.mkdir(parents=True)

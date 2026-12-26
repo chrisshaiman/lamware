@@ -2476,3 +2476,41 @@ Revert. `db_ingest` prices from the table again; reports that already carry `llm
 ### Rollback
 
 Revert. Deployments go back to the `interpret_*` defaults and ADR-036's local-by-default rule. A deployment that changed its default profile keeps a variable nothing reads, and returns to `local`.
+
+## ADR-040: Service containers run in their own user namespace, launched by root's podman
+
+**Status:** Accepted (2026-12-25). Changes the plan in #601, which proposed converting Keycloak to rootless podman, for Keycloak. LiteLLM and llama.cpp keep their dedicated host accounts (#949, #945); the rest of #602 is not decided here.
+**Refs:** #601, #602, #945, #949, security check 16 (subordinate ranges never overlap), check 42 (this decision's guard)
+
+### Context
+
+**Measured on the host on 2026-12-25:** Keycloak's process was **host uid 1000, a real account on this host, with gid 0 and group 0**.
+- The image runs as `1000:0` (OpenShift-style: its files are group 0 and group-writable).
+- The unit used **no user namespace**, so the container's uid was the host's.
+- It also had no `--cap-drop` and no `no-new-privileges`.
+
+Keycloak is the authentication boundary and reachable from the internet through nginx, and it's held at 26.1.5 by an upstream migration defect (#457). **An escape from it would land as a real host account in group root,** on the host that detonates malware.
+
+### Decision
+
+**Keycloak's container runs in a user namespace mapped onto a dedicated subordinate id range,** owned by a `keycloak` system account (nologin, no home, no other use). It's launched by root's podman, as before.
+
+- **The mapping:** `--uidmap 0:<start>:65536 --gidmap 0:<start>:65536`, with `<start>` = 396608, the next free range after `lamware-fetch`.
+  - **Inside the container:** still `1000:0`, so the image's group-0 file modes keep working unchanged.
+  - **On the host:** uid 397608 and gid 396608, which **are no account**.
+- **The range is registered** in `/etc/subuid` and `/etc/subgid`. The role refuses to deploy if it overlaps another user's, and check 16 re-checks.
+- **The privileges:** `--cap-drop=ALL` and `--security-opt=no-new-privileges`.
+- **Check 42** fails if any process in the container is outside the range, is a host account, has uid, gid or a group 0, lacks `NoNewPrivs`, or has an effective capability.
+
+### Alternatives
+
+- **Rootless podman as a `keycloak` user (#601's plan).** It would also take podman and conmon out of root. The cost is a lingering user manager, its own image store (or ADR-025's sealed store), `XDG_RUNTIME_DIR` ordering at boot, and the user-namespace interaction with ADR-032's AppArmor fix, all on the auth path. **The escape lands in the same place either way:** an unprivileged uid with no account. The marginal gain (podman's own processes not running as root) is real but narrow, and the 2026-12-20 `/dev/null` incident (root `podman exec` into a `--user` container chowned the caller's stdio) is the kind of root-podman footgun it would remove. Not chosen for now; it stays open under #602.
+- **`--user <uid>:<gid>` with a dedicated account (the #949 pattern).** It would put Keycloak on a real host account. And with a gid other than 0, the image's group-0 writable files (`/opt/keycloak/data`, `lib`, `conf`) wouldn't be writable, so Keycloak's start-time build would fail. With gid 0, it would keep group root. Not chosen.
+- **`--userns=auto`.** podman picks a range from the `containers` entry at each start. That's harder to guard (the uid changes) and needs a second range reservation scheme. Not chosen.
+
+### Consequences
+
+- **An escape from Keycloak lands as a uid with no account,** no group 0, no capabilities and no new privileges, instead of a real host account in group root.
+- **No data moves.** The image, the realm and the database are unchanged, so rollback is a revert and redeploy. A database dump is still taken before the change, as CLAUDE.md §5 requires for auth.
+- **The theme mount** (`root:root 755`) is read through the mapping as world-readable files; it was side-tested.
+- **Root still launches the container,** and operator `podman exec` into it should use `--user 0` or a pipe for stdio (see the `/dev/null` incident).

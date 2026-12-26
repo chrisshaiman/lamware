@@ -1,6 +1,8 @@
 # /etc/systemd/system/keycloak.service — managed by Ansible
 # Keycloak identity broker — enterprise SSO for lamware.
-# Runs as a root Podman container.
+# Launched by root's podman in its own user namespace (#601): the image's 1000:0
+# is the unprivileged host uid keycloak_subid_start+1000, with no capabilities and
+# no new privileges.
 
 [Unit]
 Description=Keycloak identity broker
@@ -13,6 +15,10 @@ Type=simple
 ExecStartPre=-/usr/bin/podman rm -f keycloak
 ExecStart=/usr/bin/podman run --rm --name keycloak \
     --network=host \
+    --uidmap 0:{{ keycloak_subid_start | mandatory }}:{{ keycloak_subid_count | mandatory }} \
+    --gidmap 0:{{ keycloak_subid_start | mandatory }}:{{ keycloak_subid_count | mandatory }} \
+    --cap-drop=ALL \
+    --security-opt=no-new-privileges \
     --env-file {{ keycloak_install_dir }}/keycloak.env \
     -v {{ keycloak_install_dir }}/themes/lamware:/opt/keycloak/themes/lamware:ro \
     {{ keycloak_image }} \

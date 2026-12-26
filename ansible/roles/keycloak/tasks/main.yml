@@ -1,12 +1,55 @@
 ---
 # =============================================================================
 # roles/keycloak/tasks/main.yml
-# Deploys Keycloak identity broker as a root Podman container managed by
+# Deploys Keycloak identity broker as a root-launched Podman container, in its own
+# user namespace on the keycloak account's subordinate range (#601), managed by
 # systemd. Imports the lamware realm on first run.
 #
 # Author: Christopher Shaiman
 # License: Apache 2.0
 # =============================================================================
+
+- name: Create the keycloak account (owns the container's subordinate id range)
+  ansible.builtin.user:
+    name: "{{ keycloak_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    home: /nonexistent
+
+- name: Read the subordinate id maps
+  ansible.builtin.slurp:
+    src: "/etc/{{ item }}"
+  loop: [subuid, subgid]
+  register: keycloak_subid_maps
+
+- name: Refuse a subordinate id range that overlaps another user's
+  vars:
+    lo: "{{ keycloak_subid_start | int }}"
+    hi: "{{ (keycloak_subid_start | int) + (keycloak_subid_count | int) - 1 }}"
+    clashes: >-
+      {%- set out = [] -%}
+      {%- for f in keycloak_subid_maps.results -%}
+      {%- for line in (f.content | b64decode).splitlines() if line.count(':') == 2 -%}
+      {%- set p = line.split(':') -%}
+      {%- if p[0] != keycloak_user and (p[1] | int) <= (hi | int)
+            and (lo | int) <= (p[1] | int) + (p[2] | int) - 1 -%}
+      {%- set _ = out.append(f.item ~ ' ' ~ line) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+  ansible.builtin.assert:
+    that: clashes | length == 0
+    fail_msg: "{{ keycloak_user }}'s range {{ lo }}-{{ hi }} overlaps: {{ clashes }}"
+    quiet: true
+
+- name: Give the keycloak account its subordinate id range
+  ansible.builtin.lineinfile:
+    path: "/etc/{{ item }}"
+    regexp: "^{{ keycloak_user }}:"
+    line: "{{ keycloak_user }}:{{ keycloak_subid_start }}:{{ keycloak_subid_count }}"
+  loop: [subuid, subgid]
 
 - name: Create Keycloak directories
   ansible.builtin.file:
