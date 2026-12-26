@@ -331,7 +331,9 @@ DETONATION = _report(
     changed=[("d =.... mc.. .. . ", "/etc/apparmor.d/libvirt"),
              ("f =.... mci.H.. . ", "/etc/libvirt/qemu/clean.xml"),
              ("f <b... mci.H.. . ", "/opt/CAPEv2/log/cuckoo.log"),
-             ("f =...g mci.H.. . ", "/opt/CAPEv2/log/process.log"),
+             # The 11-19 entry also had g (group): cape.service then ran Group=lamware.
+             # Since ADR-031 phase 1 every CAPE unit is Group=cape (2026-12-25).
+             ("f =.... mci.H.. . ", "/opt/CAPEv2/log/process.log"),
              ("f =.... .c..... . ", "/var/lib/libvirt/images/windows11-guest.qcow2"),
              ("f =.... mci.H.. . ", SWTPM),
              ("d   ...   .n .. . ", "/run/libvirt/qemu")])
@@ -349,6 +351,18 @@ def test_a_detonation_night_is_absorbed_quietly_from_the_same_scan(env):
     assert len(env["argv"]) == 1                       # one scan, no second pass
     [a] = env["alerts"]
     assert a["priority"] == "low" and "16 expected differences absorbed" in a["title"]
+
+
+def test_a_group_change_on_capes_logs_is_no_longer_expected(env):
+    """Allowed while CAPE's units ran with different groups; every unit is cape:cape
+    now (ADR-031 phase 1), so a group change on its live log is reported."""
+    report = DETONATION.replace('"f =.... mci.H.. . ", "/opt/CAPEv2/log/process.log"', "").replace(
+        "f =.... mci.H.. . : /opt/CAPEv2/log/process.log", "f =...g mci.H.. . : /opt/CAPEv2/log/process.log")
+    assert "f =...g mci.H.. . : /opt/CAPEv2/log/process.log" in report
+    env["rc"], env["out"] = 7, report
+    assert aide.main(["check"]) != 0
+    assert env["db"].read_text() == "OLD", "baseline kept"
+    assert any("process.log" in a.get("message", "") for a in env["alerts"]), env["alerts"]
 
 
 def test_the_dev_null_finding_still_alerts_on_a_detonation_night(env):
@@ -424,15 +438,12 @@ def test_a_malformed_rule_is_refused(tmp_path, line):
         aide.load_expected(str(f))
 
 
-def test_no_allow_rule_lets_owner_mode_or_capabilities_change_except_cape_logs():
+def test_no_allow_rule_lets_owner_mode_group_or_capabilities_change():
+    """CAPE's live logs were the one exception (g), while its units ran with different
+    groups; ADR-031 phase 1 removed the cause, so there is no exception now."""
     for action, _sections, letters, rx in EXPECTED_RULES:
-        if action != "allow":
-            continue
-        risky = letters & set("YpugAXSEC")
-        if rx.pattern == r"/opt/CAPEv2/log/(cuckoo|process)\.log":
-            assert risky == {"g"}, risky
-        else:
-            assert not risky, (rx.pattern, risky)
+        if action == "allow":
+            assert not letters & set("YpugAXSEC"), (rx.pattern, letters & set("YpugAXSEC"))
 
 
 def test_the_deploy_installs_and_validates_the_rules():
