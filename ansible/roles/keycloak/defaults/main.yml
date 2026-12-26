@@ -5,6 +5,17 @@
 
 keycloak_enabled: true
 keycloak_install_dir: /opt/keycloak
+
+# Keycloak's container runs in its own user namespace, on a subordinate id range
+# owned by the keycloak account (#601). The image runs as 1000:0; without a mapping
+# those were the host's own uid 1000 (a real account here) and gid 0, for the
+# internet-reachable auth service. Mapped, the container still sees 1000:0 (its
+# group-0 file modes keep working) and the host sees an unprivileged uid with no
+# account. The range must not overlap any
+# other user's: the role refuses to deploy if it does (check 16 re-checks).
+keycloak_user: keycloak
+keycloak_subid_start: 396608
+keycloak_subid_count: 65536
 # 26.1 was vulnerable to CVE-2026-18963 (CVSS 9.1, unauthenticated account
 # takeover via reset-credentials, disclosed 2026-08-18). Fixed in 26.4.15 /
 # 26.6.6 / 26.7.2 / 26.8.0 — of those only 26.7.2 is published as a pullable

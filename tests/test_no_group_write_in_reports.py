@@ -66,7 +66,7 @@ def _run34(tmp, *, reports=1, gw=False):
     env.filters["bool"] = bool
     out = env.from_string(SMOKE).render(
         pipeline_reports_dir=str(tmp / "reports"), pipeline_install_dir=str(tmp))
-    body = out[out.index('echo "[34/41]'):out.index('echo "[35/41]')]
+    body = out[out.index('echo "[34/42]'):out.index('echo "[35/42]')]
     (tmp / "reports").mkdir()
     (tmp / "eval-corpus").mkdir(mode=0o700)
     for i in range(reports):

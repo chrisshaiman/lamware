@@ -57,7 +57,7 @@ def _run40(tmp, *, uid="998", listeners="127.0.0.1:11435", mode="host", fwd4="-A
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
     body = env.from_string(SMOKE).render()
-    body = body[body.index('echo "[40/41]'):body.index("# Summary + ntfy alert on failure")]
+    body = body[body.index('echo "[40/42]'):body.index("# Summary + ntfy alert on failure")]
     proc = tmp / "proc" / "4242"
     proc.mkdir(parents=True)
     (proc / "status").write_text(f"Name:\tllama-server\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
