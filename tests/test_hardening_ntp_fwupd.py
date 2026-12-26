@@ -23,10 +23,30 @@ def _task(prefix):
     return next(t for t in TASKS if isinstance(t, dict) and t.get("name", "").startswith(prefix))
 
 
+DEFAULTS = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+
+
 def test_the_providers_ntp_server_comes_first():
-    ntp = _task("Apply konstruktoid.hardening baseline")["vars"]["ntp"]
+    assert _task("Apply konstruktoid.hardening baseline")["vars"]["ntp"] == "{{ hardening_ntp_servers }}"
+    ntp = DEFAULTS["hardening_ntp_servers"]
     assert ntp[0] == "ntp.ovh.net", ntp
     assert "time.nist.gov" not in ntp, "never answered this host"
+
+
+def test_a_server_change_is_applied_and_the_clock_must_synchronise():
+    """konstruktoid only reloads systemd after writing timesyncd.conf; the role
+    restarts timesyncd when it uses other servers, then waits for a synced clock."""
+    names = [t.get("name", "") for t in TASKS if isinstance(t, dict)]
+    base = names.index("Apply konstruktoid.hardening baseline (production settings)")
+    read, restart, wait = (names.index(n) for n in (
+        "Read the NTP servers timesyncd is using", "Restart timesyncd when it is not using the configured servers",
+        "Wait for the clock to synchronise"))
+    assert base < read < restart < wait
+    r = TASKS[restart]
+    assert r["ansible.builtin.systemd_service"]["state"] == "restarted"
+    assert "hardening_ntp_servers | join(' ')" in r["when"]
+    w = TASKS[wait]
+    assert "== 'yes'" in w["until"] and w["retries"] * w["delay"] >= 60
 
 
 def test_fwupds_redfish_plugin_is_disabled_and_fwupd_restarted_if_running():

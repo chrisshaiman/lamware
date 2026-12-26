@@ -28,3 +28,9 @@ hardening_root_trust_anchors_header: "; Root KSK trust anchors, from IANA root-a
 hardening_root_trust_anchors:
   - ". IN DS 20326 8 2 E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D"
   - ". IN DS 38696 8 2 683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16"
+
+# NTP servers, in order (konstruktoid.hardening's `ntp`). The provider's own first:
+# from this host, 2.pool.ntp.org and time.nist.gov got no reply at all after the
+# 2026-12-25 reboot; ntp.ovh.net answered (147 ms, stratum 2). The pool stays
+# second, for the day the provider's server is down.
+hardening_ntp_servers: ["ntp.ovh.net", "2.pool.ntp.org"]
