@@ -25,3 +25,8 @@
 - name: Reload systemd
   ansible.builtin.systemd:
     daemon_reload: true
+
+# Only if it is running: fwupd is started on demand by D-Bus.
+- name: Restart fwupd
+  ansible.builtin.command: systemctl try-restart fwupd.service
+  changed_when: true
