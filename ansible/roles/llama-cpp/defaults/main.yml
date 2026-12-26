@@ -105,5 +105,13 @@ llamacpp_reasoning_format_choices: [none, deepseek, deepseek-legacy]
 # runner's /props read; no other account can.
 llamacpp_auth_file: /etc/lamware/llamacpp-api-key
 
-# The account llama-server runs as (host network, loopback only).
+# llama-server runs in its own user namespace (ADR-040's pattern), on a subordinate
+# id range owned by the llamacpp account: it parses detonation screenshots, so an
+# escape should land as a uid with no account and no access beyond the key and the
+# models. Inside the container it is llamacpp_container_id:llamacpp_container_id;
+# the host sees llamacpp_subid_start + that. The range must not overlap any other
+# user's (the role refuses; check 16 re-checks).
 llamacpp_user: llamacpp
+llamacpp_subid_start: 462144
+llamacpp_subid_count: 65536
+llamacpp_container_id: 1000

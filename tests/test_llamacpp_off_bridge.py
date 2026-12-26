@@ -22,51 +22,63 @@ ROLE = ROOT / "ansible/roles/llama-cpp"
 
 def _argv():
     env = jinja2.Environment(undefined=jinja2.ChainableUndefined)  # noqa: S701 - unit file
+    env.filters["mandatory"] = lambda v: v
     unit = env.from_string((ROLE / "templates/llama-cpp.service.j2").read_text()).render(
-        llamacpp_port=11435, _llamacpp_uid="998", _llamacpp_gid="997", llamacpp_auth_file="/etc/lamware/k")
+        llamacpp_port=11435, llamacpp_subid_start=462144, llamacpp_subid_count=65536, llamacpp_container_id=1000,
+        llamacpp_auth_file="/etc/lamware/k")
     line = next(ln for ln in unit.replace("\\\n", " ").splitlines() if ln.startswith("ExecStart="))
     return shlex.split(line.split("=", 1)[1])
 
 
-def test_the_server_runs_on_the_host_network_on_loopback_as_its_own_account():
+def test_the_server_runs_on_the_host_network_on_loopback_in_its_own_user_namespace():
     argv = _argv()
     assert "--network=host" in argv
     assert not any(a == "-p" or a.startswith("--publish") for a in argv), "no published port, no DNAT"
-    assert argv[argv.index("--user") + 1] == "998:997"
+    assert argv[argv.index("--uidmap") + 1] == "0:462144:65536" and argv[argv.index("--gidmap") + 1] == "0:462144:65536"
+    assert argv[argv.index("--user") + 1] == "1000:1000"
+    assert "--interactive" in argv, "a mapped container given /dev/null as stdin chowns the host's (check 17)"
     assert argv[argv.index("--host") + 1] == "127.0.0.1"
     assert "--cap-drop=ALL" in argv and "--security-opt=no-new-privileges" in argv
 
 
-def test_the_account_is_created_and_may_read_only_the_key():
+def test_the_account_owns_the_range_and_only_the_mapped_uid_reads_the_key():
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
     names = [t.get("name", "") for t in tasks]
     user = next(t for t in tasks if t.get("name", "").startswith("Create the llamacpp account"))["ansible.builtin.user"]
     assert user["system"] is True and user["shell"] == "/usr/sbin/nologin" and user["create_home"] is False
-    acl = next(t for t in tasks if t.get("name", "").startswith("The llamacpp account may read the API key"))
-    a = acl["ansible.posix.acl"]
-    assert (a["etype"], a["permissions"], a["follow"]) == ("user", "r", False)
-    assert names.index("Create the llamacpp account (the server runs as it, not as root)") \
-        < names.index("Install llama-cpp unit")
+    grant = next(t for t in tasks if t.get("name", "").startswith("The server's mapped uid may read the API key"))
+    a = grant["ansible.posix.acl"]
+    assert (a["entity"], a["etype"], a["permissions"], a["state"], a["follow"]) == \
+        ("{{ _llamacpp_host_uid }}", "user", "r", "present", False)
+    revoke = next(t for t in tasks if t.get("name", "").startswith("The llamacpp account itself may not read"))
+    assert revoke["ansible.posix.acl"]["state"] == "absent"
+    order = [names.index(n) for n in ("Create the llamacpp account (owns the container's subordinate id range)",
+                                      "Refuse a subordinate id range that overlaps another user's",
+                                      "Give the llamacpp account its subordinate id range", "Install llama-cpp unit")]
+    assert order == sorted(order)
 
 
 SMOKE = (ROOT / "ansible/roles/security-test/templates/security-smoke-test.sh.j2").read_text()
 
 
-def _run40(tmp, *, uid="998", listeners="127.0.0.1:11435", mode="host", fwd4="-A FORWARD -j LAMWARE-FORWARD",
-           fwd6="-A FORWARD -j LAMWARE-FORWARD", running=True):
+def _run40(tmp, *, uid="463144", listeners="127.0.0.1:11435", mode="host", fwd4="-A FORWARD -j LAMWARE-FORWARD",
+           fwd6="-A FORWARD -j LAMWARE-FORWARD", running=True, gid="463144", nnp="1", cap="0000000000000000",
+           account="", subuid="llamacpp:462144:65536\n"):
     env = jinja2.Environment()  # noqa: S701 - shell
     env.filters["bool"] = bool
     body = env.from_string(SMOKE).render()
     body = body[body.index('echo "[40/42]'):body.index("# Summary + ntfy alert on failure")]
     proc = tmp / "proc" / "4242"
     proc.mkdir(parents=True)
-    (proc / "status").write_text(f"Name:\tllama-server\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
-    body = body.replace("/proc/", str(tmp / "proc") + "/")
+    (proc / "status").write_text(f"Name:\tllama-server\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nGid:\t{gid}\t{gid}\t{gid}\t{gid}\n"
+                                 f"NoNewPrivs:\t{nnp}\nCapEff:\t{cap}\n")
+    (tmp / "subuid").write_text(subuid)
+    body = body.replace("/proc/", str(tmp / "proc") + "/").replace("/etc/subuid", str(tmp / "subuid"))
     b = tmp / "bin"
     b.mkdir()
     stubs = {
         "pgrep": "#!/bin/bash\n" + ("echo 4242\n" if running else "exit 1\n"),
-        "id": "#!/bin/bash\necho 998\n",
+        "getent": f"#!/bin/bash\n[ -n '{account}' ] && [ \"$2\" = '{uid}' ] && {{ echo '{account}:x:{uid}:0::/:/bin/sh'; exit 0; }}\nexit 2\n",
         "ss": "#!/bin/bash\n" + "".join(f"echo 'LISTEN 0 512 {x} 0.0.0.0:*'\n" for x in listeners.split(",") if x),
         "podman": f"#!/bin/bash\necho {mode}\n",
         "iptables": f"#!/bin/bash\necho '{fwd4}'\n",
@@ -81,11 +93,16 @@ def _run40(tmp, *, uid="998", listeners="127.0.0.1:11435", mode="host", fwd4="-A
 
 
 def test_check40_passes_on_the_intended_host(tmp_path):
-    assert "PASS: llama.cpp: uid llamacpp" in _run40(tmp_path)
+    assert "PASS: llama.cpp: uid 463144 on llamacpp's subordinate ids" in _run40(tmp_path)
 
 
 @pytest.mark.parametrize("kw, want", [
-    ({"uid": "0"}, "runs-as-uid-0-not-llamacpp"),
+    ({"uid": "983", "account": "llamacpp"}, "uid-983-is-llamacpp"),         # the account itself, pre-mapping
+    ({"uid": "0"}, "uid-0-outside-llamacpp-range"),
+    ({"gid": "0"}, "gid-0"),
+    ({"nnp": "0"}, "NoNewPrivs-off"),
+    ({"cap": "00000000a80425fb"}, "capabilities"),
+    ({"subuid": "pipeline:200000:65536\n"}, "probe is blind"),
     ({"listeners": "0.0.0.0:11435"}, "listeners=[0.0.0.0:11435]"),
     ({"listeners": "127.0.0.1:11435,[::]:11435"}, "listeners=["),
     ({"mode": "bridge"}, "not-host-network"),

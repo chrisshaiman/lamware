@@ -63,7 +63,7 @@
       trail would record thinking=0 on every turn.
     quiet: true
 
-- name: Create the llamacpp account (the server runs as it, not as root)
+- name: Create the llamacpp account (owns the container's subordinate id range)
   ansible.builtin.user:
     name: "{{ llamacpp_user }}"
     system: true
@@ -71,15 +71,46 @@
     create_home: false
     home: /nonexistent
 
-- name: Read the llamacpp account's ids (the container runs by number)
-  ansible.builtin.getent:
-    database: passwd
-    key: "{{ llamacpp_user }}"
+# no_log: this role's guard (tests/test_llamacpp_api_key.py) treats every slurp here
+# as able to carry the key. The overlap check below still names any clash.
+- name: Read the subordinate id maps
+  ansible.builtin.slurp:
+    src: "/etc/{{ item }}"
+  loop: [subuid, subgid]
+  register: llamacpp_subid_maps
+  no_log: true
 
-- name: Remember them for the unit
+- name: Refuse a subordinate id range that overlaps another user's
+  vars:
+    lo: "{{ llamacpp_subid_start | int }}"
+    hi: "{{ (llamacpp_subid_start | int) + (llamacpp_subid_count | int) - 1 }}"
+    clashes: >-
+      {%- set out = [] -%}
+      {%- for f in llamacpp_subid_maps.results -%}
+      {%- for line in (f.content | b64decode).splitlines() if line.count(':') == 2 -%}
+      {%- set p = line.split(':') -%}
+      {%- if p[0] != llamacpp_user and (p[1] | int) <= (hi | int)
+            and (lo | int) <= (p[1] | int) + (p[2] | int) - 1 -%}
+      {%- set _ = out.append(f.item ~ ' ' ~ line) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+  ansible.builtin.assert:
+    that: clashes | length == 0
+    fail_msg: "{{ llamacpp_user }}'s range {{ lo }}-{{ hi }} overlaps: {{ clashes }}"
+    quiet: true
+
+- name: Give the llamacpp account its subordinate id range
+  ansible.builtin.lineinfile:
+    path: "/etc/{{ item }}"
+    regexp: "^{{ llamacpp_user }}:"
+    line: "{{ llamacpp_user }}:{{ llamacpp_subid_start }}:{{ llamacpp_subid_count }}"
+  loop: [subuid, subgid]
+
+- name: Remember the host uid the server runs as
   ansible.builtin.set_fact:
-    _llamacpp_uid: "{{ ansible_facts.getent_passwd[llamacpp_user][1] }}"
-    _llamacpp_gid: "{{ ansible_facts.getent_passwd[llamacpp_user][2] }}"
+    _llamacpp_host_uid: "{{ (llamacpp_subid_start | int) + (llamacpp_container_id | int) }}"
 
 - name: Create /etc/lamware
   ansible.builtin.file:
@@ -105,14 +136,24 @@
     group: pipeline
     mode: "0640"
 
-- name: The llamacpp account may read the API key (the server loads it as that account)
+# By number: the server's host uid is in the llamacpp range and has no account.
+- name: The server's mapped uid may read the API key (the server loads it as that uid)
   ansible.posix.acl:
     path: "{{ llamacpp_auth_file }}"
-    entity: "{{ llamacpp_user }}"
+    entity: "{{ _llamacpp_host_uid }}"
     etype: user
     permissions: r
     follow: false
     state: present
+
+# The llamacpp account no longer runs the server; it only owns the range.
+- name: The llamacpp account itself may not read the API key
+  ansible.posix.acl:
+    path: "{{ llamacpp_auth_file }}"
+    entity: "{{ llamacpp_user }}"
+    etype: user
+    follow: false
+    state: absent
 
 - name: Read the llama.cpp API key for this role's own probes
   ansible.builtin.slurp:

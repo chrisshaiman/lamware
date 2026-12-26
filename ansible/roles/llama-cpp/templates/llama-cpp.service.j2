@@ -24,9 +24,17 @@ ExecStartPre=-/usr/bin/podman rm -f llamacpp
 # everything from the container, above lamware's FORWARD chain at every start), no
 # DNAT (#580's orphaned-DNAT class), no forwarding path. It ran as host root
 # (rootful podman, no user namespace) while parsing detonation screenshots.
+#
+# In its own user namespace (ADR-040's pattern): the host sees an unprivileged uid
+# in the llamacpp range, with no account. --interactive is load-bearing: without it
+# conmon gives a mapped container /dev/null as stdin and crun chowns the HOST's
+# /dev/null to the mapped uid (seen with Keycloak, 2026-12-25; check 17).
 ExecStart=/usr/bin/podman run --rm --name llamacpp \
     --network=host \
-    --user {{ _llamacpp_uid }}:{{ _llamacpp_gid }} \
+    --uidmap 0:{{ llamacpp_subid_start | mandatory }}:{{ llamacpp_subid_count | mandatory }} \
+    --gidmap 0:{{ llamacpp_subid_start | mandatory }}:{{ llamacpp_subid_count | mandatory }} \
+    --user {{ llamacpp_container_id }}:{{ llamacpp_container_id }} \
+    --interactive \
     --memory={{ llamacpp_memory }} \
     --cap-drop=ALL \
     --security-opt=no-new-privileges \

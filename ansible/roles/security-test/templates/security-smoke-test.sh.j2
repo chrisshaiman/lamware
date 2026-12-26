@@ -1395,20 +1395,30 @@ fi
 # -------------------------------------------------------------------------
 # llama.cpp: off the podman bridge, non-root, loopback only; FORWARD stays ours
 # -------------------------------------------------------------------------
-echo "[40/42] CONTAINMENT: llama-server runs as llamacpp on loopback, host network, and FORWARD rule 1 is lamware's..."
+echo "[40/42] CONTAINMENT: llama-server runs on llamacpp's subordinate ids on loopback, host network, and FORWARD rule 1 is lamware's..."
 # On the bridge, podman re-inserted CNI-FORWARD (accept everything from the
 # container) above LAMWARE-FORWARD at every container start, and kept a DNAT that
 # a reboot could orphan (#580); and llama-server ran as host root while parsing
-# detonation screenshots. Blind if no llama-server process exists.
+# detonation screenshots. It now runs in its own user namespace (ADR-040's
+# pattern): its host uid is in the llamacpp account's subordinate range and is no
+# account, with no capabilities and no new privileges. Blind if no llama-server
+# process exists or the range is missing.
 LC_PORT="{{ llamacpp_port | default(11435) }}"
 LC_USER="{{ llamacpp_user | default('llamacpp') }}"
 LC_PID=$(pgrep -xo llama-server 2>/dev/null)
+LC_RANGE=$(awk -F: -v u="$LC_USER" '$1==u {print $2" "$3}' /etc/subuid 2>/dev/null)
 LC_BAD=""
-if [ -z "$LC_PID" ]; then
-    fail "llama.cpp: no llama-server process (probe is blind)"
+if [ -z "$LC_PID" ] || [ -z "$LC_RANGE" ]; then
+    fail "llama.cpp: no llama-server process or no subordinate range for $LC_USER (probe is blind)"
 else
-    LC_UID=$(awk '/^Uid:/{print $2}' /proc/"$LC_PID"/status 2>/dev/null)
-    [ "$LC_UID" = "$(id -u "$LC_USER" 2>/dev/null)" ] || LC_BAD="$LC_BAD runs-as-uid-$LC_UID-not-$LC_USER"
+    read -r LC_LO LC_N <<< "$LC_RANGE"
+    LC_ST=/proc/"$LC_PID"/status
+    LC_UID=$(awk '/^Uid:/{print $2}' "$LC_ST" 2>/dev/null)
+    if [ "$LC_UID" -lt "$LC_LO" ] || [ "$LC_UID" -ge $((LC_LO + LC_N)) ]; then LC_BAD="$LC_BAD uid-$LC_UID-outside-$LC_USER-range"; fi
+    getent passwd "$LC_UID" >/dev/null 2>&1 && LC_BAD="$LC_BAD uid-$LC_UID-is-$(getent passwd "$LC_UID" | cut -d: -f1)"
+    [ "$(awk '/^Gid:/{print $2}' "$LC_ST")" = 0 ] && LC_BAD="$LC_BAD gid-0"
+    [ "$(awk '/^NoNewPrivs:/{print $2}' "$LC_ST")" = 1 ] || LC_BAD="$LC_BAD NoNewPrivs-off"
+    [ "$(awk '/^CapEff:/{print $2}' "$LC_ST")" = 0000000000000000 ] || LC_BAD="$LC_BAD capabilities"
     LC_L=$(ss -ltnH "sport = :$LC_PORT" 2>/dev/null | awk '{print $4}' | sort -u | paste -sd, -)
     [ "$LC_L" = "127.0.0.1:$LC_PORT" ] || LC_BAD="$LC_BAD listeners=[$LC_L]"
     [ "$(podman inspect llamacpp --format '{{ '{{' }}.HostConfig.NetworkMode{{ '}}' }}' 2>/dev/null)" = host ] || LC_BAD="$LC_BAD not-host-network"
@@ -1416,7 +1426,7 @@ else
         f=$("$c" -w -S FORWARD 2>/dev/null | grep -m1 '^-A FORWARD')
         [ "$f" = "-A FORWARD -j {{ networking_forward_chain | default('LAMWARE-FORWARD') }}" ] || LC_BAD="$LC_BAD $c-FORWARD-rule1=[$f]"
     done
-    if [ -n "$LC_BAD" ]; then fail "llama.cpp/FORWARD:$LC_BAD"; else pass "llama.cpp: uid $LC_USER, 127.0.0.1:$LC_PORT only, host network; FORWARD rule 1 is lamware's (both families)"; fi
+    if [ -n "$LC_BAD" ]; then fail "llama.cpp/FORWARD:$LC_BAD"; else pass "llama.cpp: uid $LC_UID on $LC_USER's subordinate ids (no account, no caps, no new privileges), 127.0.0.1:$LC_PORT only, host network; FORWARD rule 1 is lamware's (both families)"; fi
 fi
 
 # -------------------------------------------------------------------------
