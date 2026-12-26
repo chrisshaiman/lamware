@@ -32,7 +32,7 @@
     # timesyncd timed out on every pool and NIST address (packet count 0), and one
     # SNTP query each answered only from ntp.ovh.net (147 ms, stratum 2). The pool
     # stays second, for the day the provider's server is down.
-    ntp: ["ntp.ovh.net", "2.pool.ntp.org"]
+    ntp: "{{ hardening_ntp_servers }}"
     # This host does NOT use ufw. iptables-persistent is the single firewall
     # mechanism, and the two declare `Breaks:` against each other: installing
     # one removes the other, so every deploy picked a winner by role order.
@@ -107,6 +107,33 @@
 # (class 08) and everything else stay blocked, so the exfiltration case this
 # control mainly exists for is unaffected.
 # =============================================================================
+
+# konstruktoid.hardening writes timesyncd.conf but only reloads systemd after a
+# change, and its "started" step never restarts a running timesyncd: on
+# 2026-12-25 the new servers (ntp.ovh.net first) were on disk while timesyncd kept
+# polling time.nist.gov, which never answers this host, until a manual restart.
+# Restart it when the servers it uses are not the configured ones, then require a
+# synchronised clock, so NTP that no configured server answers fails the deploy
+# instead of failing silently.
+- name: Read the NTP servers timesyncd is using
+  ansible.builtin.command: timedatectl show-timesync -p SystemNTPServers --value
+  register: hardening_ntp_running
+  changed_when: false
+
+- name: Restart timesyncd when it is not using the configured servers
+  ansible.builtin.systemd_service:
+    name: systemd-timesyncd
+    state: restarted
+  when: hardening_ntp_running.stdout | trim != (hardening_ntp_servers | join(' '))
+
+- name: Wait for the clock to synchronise
+  ansible.builtin.command: timedatectl show -p NTPSynchronized --value
+  register: hardening_ntp_synced
+  changed_when: false
+  retries: 30
+  delay: 3
+  until: hardening_ntp_synced.stdout | trim == 'yes'
+
 
 - name: Allow the BMC virtual keyboard and mouse through USBGuard
   ansible.builtin.blockinfile:
