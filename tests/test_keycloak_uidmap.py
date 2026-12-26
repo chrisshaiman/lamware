@@ -40,6 +40,14 @@ def test_the_container_is_mapped_onto_its_range_with_no_privileges():
     assert "--user" not in argv, "the image's own 1000:0 is kept; the mapping moves it on the host"
 
 
+def test_the_mapped_container_gets_a_pipe_for_stdin_not_dev_null():
+    """Without --interactive, crun chowned the container's /dev/null stdin, the HOST's
+    /dev/null, to the mapped uid (check 17 failed after the first deploy, 2026-12-25)."""
+    argv = _argv()
+    assert "--interactive" in argv or "-i" in argv
+    assert "-d" not in argv and "--detach" not in argv, "detached runs got /dev/null too"
+
+
 def _ranges(role, user_key, start_key, count_key):
     d = yaml.safe_load((ROOT / f"ansible/roles/{role}/defaults/main.yml").read_text())
     return d[user_key], int(d[start_key]), int(d[count_key])

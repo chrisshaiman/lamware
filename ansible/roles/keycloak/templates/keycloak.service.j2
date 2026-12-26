@@ -3,6 +3,14 @@
 # Launched by root's podman in its own user namespace (#601): the image's 1000:0
 # is the unprivileged host uid keycloak_subid_start+1000, with no capabilities and
 # no new privileges.
+#
+# --interactive is load-bearing, not a console. Without it conmon gives the
+# container /dev/null as its stdin, and crun chowns that device to the mapped
+# user: the first deploy left the HOST's /dev/null owned by 397608:396608 (check
+# 17, 2026-12-25), so Keycloak's uid could chmod it and break every process on
+# the host. With --interactive the container's stdin is a pipe from podman
+# (EOF under systemd's StandardInput=null), and /dev/null stays root's.
+# Reproduced each way with a throwaway container under this mapping.
 
 [Unit]
 Description=Keycloak identity broker
@@ -19,6 +27,7 @@ ExecStart=/usr/bin/podman run --rm --name keycloak \
     --gidmap 0:{{ keycloak_subid_start | mandatory }}:{{ keycloak_subid_count | mandatory }} \
     --cap-drop=ALL \
     --security-opt=no-new-privileges \
+    --interactive \
     --env-file {{ keycloak_install_dir }}/keycloak.env \
     -v {{ keycloak_install_dir }}/themes/lamware:/opt/keycloak/themes/lamware:ro \
     {{ keycloak_image }} \
