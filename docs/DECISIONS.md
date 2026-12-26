@@ -60,6 +60,7 @@ these describe an AWS data plane that no longer exists.
 | [036](#adr-036-a-run-chooses-its-llm-backend-by-explicit-profile-automated-runs-stay-local-by-default) | A run chooses its LLM backend by explicit profile; automated runs stay local by default | Proposed |
 | [037](#adr-037-litellms-per-call-cost-is-the-price-of-record-the-rate-tables-become-a-fallback) | LiteLLM's per-call cost is the price of record; the rate tables become a fallback | Proposed |
 | [038](#adr-038-the-operator-chooses-the-models-the-suite-enables-providers-and-records-where-the-data-went) | The operator chooses the models; the suite enables providers and records where the data went | Accepted |
+| [040](#adr-040-keycloak-runs-in-its-own-user-namespace-launched-by-roots-podman) | Keycloak runs in its own user namespace, launched by root's podman | Accepted |
 
 ### Historical — describe infrastructure that is no longer deployed
 
@@ -2477,7 +2478,7 @@ Revert. `db_ingest` prices from the table again; reports that already carry `llm
 
 Revert. Deployments go back to the `interpret_*` defaults and ADR-036's local-by-default rule. A deployment that changed its default profile keeps a variable nothing reads, and returns to `local`.
 
-## ADR-040: Service containers run in their own user namespace, launched by root's podman
+## ADR-040: Keycloak runs in its own user namespace, launched by root's podman
 
 **Status:** Accepted (2026-12-25). Changes the plan in #601, which proposed converting Keycloak to rootless podman, for Keycloak. LiteLLM and llama.cpp keep their dedicated host accounts (#949, #945); the rest of #602 is not decided here.
 **Refs:** #601, #602, #945, #949, security check 16 (subordinate ranges never overlap), check 42 (this decision's guard)
