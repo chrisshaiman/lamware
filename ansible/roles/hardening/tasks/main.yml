@@ -375,6 +375,23 @@
     group: root
     mode: "0755"
 
+# fwupd's Redfish plugin looks for a BMC at 169.254.0.17:443, which never answers on
+# this host: at the 2026-12-25 boot it retried a SYN for 36 s (shadow egress log,
+# 19:44:34-19:45:10) and fwupd was ready only after 61 s, past D-Bus's 25 s
+# activation timeout, so every fwupdmgr call (fwupd-refresh included) failed.
+# There is no BMC to update through Redfish here.
+- name: Disable fwupd's Redfish plugin (no BMC; its probe stalled fwupd's start)
+  community.general.ini_file:
+    path: /etc/fwupd/fwupd.conf
+    section: fwupd
+    option: DisabledPlugins
+    value: redfish
+    no_extra_spaces: true
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fwupd
+
 - name: Install the expected-differences rules
   ansible.builtin.copy:
     src: expected-differences.conf
