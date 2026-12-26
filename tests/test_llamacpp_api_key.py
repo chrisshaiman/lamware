@@ -24,7 +24,9 @@ def _task(tasks, name):
 
 
 def test_the_server_is_started_with_the_key_file():
-    unit = jinja2.Environment(undefined=jinja2.ChainableUndefined).from_string(  # noqa: S701
+    env = jinja2.Environment(undefined=jinja2.ChainableUndefined)  # noqa: S701
+    env.filters["mandatory"] = lambda v: v
+    unit = env.from_string(
         (ROLES / "llama-cpp/templates/llama-cpp.service.j2").read_text()).render(
         llamacpp_auth_file="/etc/lamware/llamacpp-api-key")
     assert "-v /etc/lamware/llamacpp-api-key:/run/llamacpp-api-key:ro" in unit
