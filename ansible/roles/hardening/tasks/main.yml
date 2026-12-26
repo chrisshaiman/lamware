@@ -27,6 +27,12 @@
     set_motd: false
     # Do not force a reboot after hardening — operator controls reboots
     system_upgrade: false
+    # NTP: the provider's own server first. The role's default (2.pool.ntp.org,
+    # time.nist.gov) gets no reply from this host at all: after the 2026-12-25 reboot
+    # timesyncd timed out on every pool and NIST address (packet count 0), and one
+    # SNTP query each answered only from ntp.ovh.net (147 ms, stratum 2). The pool
+    # stays second, for the day the provider's server is down.
+    ntp: ["ntp.ovh.net", "2.pool.ntp.org"]
     # This host does NOT use ufw. iptables-persistent is the single firewall
     # mechanism, and the two declare `Breaks:` against each other: installing
     # one removes the other, so every deploy picked a winner by role order.
