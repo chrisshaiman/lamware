@@ -37,9 +37,17 @@ def test_every_mongodb_package_is_pinned_to_one_version():
 def test_the_dump_precedes_the_install_and_only_runs_on_a_version_change():
     dump = TASKS[_idx("Dump the cuckoo database")]
     assert _idx("Dump the cuckoo database") < _idx("Install MongoDB at the pinned version")
-    cmd = dump["ansible.builtin.shell"]["cmd"]
-    assert "mongodump" in cmd and "--db cuckoo" in cmd and "--gzip" in cmd
     assert "mongodb_installed.stdout != mongodb_version" in " ".join(dump["when"])
+    # A block since 2026-12-27: mongod requires a login, which mongodump reads from a
+    # root-only tools config written before and removed in `always`, never argv.
+    inner = {t["name"]: t for t in dump["block"]}
+    argv = inner["Dump the cuckoo database"]["ansible.builtin.command"]["argv"]
+    assert argv[0] == "mongodump" and "--gzip" in argv and "--db={{ mongodb_cape_db }}" in argv
+    assert DEFAULTS["mongodb_cape_db"] == "cuckoo"
+    assert any(a.startswith("--config=") for a in argv) and not any("password" in a for a in argv)
+    login = inner["Write mongodump's login (root only, removed after)"]
+    assert login["no_log"] is True and login["ansible.builtin.copy"]["mode"] == "0600"
+    assert dump["always"][0]["ansible.builtin.file"]["state"] == "absent"
 
 
 def test_the_packages_own_unit_is_masked_and_only_capes_unit_is_started():
