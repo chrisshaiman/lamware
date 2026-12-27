@@ -17,3 +17,11 @@ cape_hw_bios_vendor: "GIGABYTE"
 # guests are unaffected by this change. #327 repoints them, once preservation has been
 # observed working on a real host.
 qemu_patched_preserved_path: /usr/local/bin/qemu-system-x86_64
+
+# kvm-qemu.sh lives in the CAPE tree, which belongs to the cape account (cape
+# processes hostile samples' output), but this role runs it as ROOT. It runs a
+# root-owned copy that matches this checksum: kvm-qemu.sh at CAPEv2 ebf1b1d, the
+# commit this host's CAPE tree is at (checked against upstream 2026-12-26). Every
+# deploy also asserts cape's copy still matches, so a change is seen at once.
+# After a CAPE upgrade: diff the new upstream script, then update this.
+qemu_patched_kvm_qemu_sha256: "58471fc786882cee99d3dbcda466e23db34abcf221815069c915d107d2557e0c"

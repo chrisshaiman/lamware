@@ -152,10 +152,16 @@ def test_preserve_runs_before_the_package_restore():
 def test_the_build_guard_checks_the_binary_not_only_a_stamp():
     """Why the damage was durable: apt replaced the binary, the stamp survived,
     the role said 'already run'."""
-    assert "cape_kvm_qemu_stamp.stat.exists and cape_qemu_preserved.stat.exists" in TASKS
-    assert TASKS.count(
-        "not (cape_kvm_qemu_stamp.stat.exists and cape_qemu_preserved.stat.exists)") == 2, (
-        "both the config write and the build block must re-trigger on a clobber")
+    import yaml
+    guard = "not (cape_kvm_qemu_stamp.stat.exists and cape_qemu_preserved.stat.exists)"
+    tasks = yaml.safe_load(TASKS)
+    build = next(t for t in tasks if t.get("name", "").startswith("Build patched QEMU"))
+    assert build["when"] == guard, "the build must re-trigger on a clobbered binary, not only a missing stamp"
+    inside = [t.get("name", "") for t in build["block"]]
+    # The config the installer sources is written inside the same block (2026-12-26:
+    # beside the root-owned copy), so the one guard re-triggers both.
+    assert any(n.startswith("Write kvm-config.sh") for n in inside), inside
+    assert any(n.startswith("Run kvm-qemu.sh") for n in inside), inside
 
 
 # ---------------------------------------------------------------------------
@@ -269,3 +275,29 @@ def test_the_rationale_survives():
     assert "libguestfs" in TASKS.lower(), (
         "record HOW it broke — an incidental dependency, not a deliberate upgrade")
     assert "#327" in TASKS, "the deferred repoint must be discoverable from here"
+
+
+# ---------------------------------------------------------------------------
+# Root never runs the cape-writable copy of the installer (2026-12-26)
+# ---------------------------------------------------------------------------
+
+def test_root_runs_a_verified_root_owned_copy_of_kvm_qemu_sh():
+    """The CAPE tree belongs to cape, which processes hostile samples' output; the
+    installer runs as root. Every deploy asserts cape's copy has the pinned checksum,
+    and the build runs a root-owned copy verified against it, from a root-only dir."""
+    import yaml
+    tasks = yaml.safe_load(TASKS)
+    names = [t.get("name", "") for t in tasks]
+    check = names.index("CAPE's kvm-qemu.sh is the pinned upstream file")
+    build_i = next(i for i, n in enumerate(names) if n.startswith("Build patched QEMU"))
+    assert check < build_i, "the checksum assert runs on every deploy, before any build"
+    assert "qemu_patched_kvm_qemu_sha256" in tasks[check]["ansible.builtin.assert"]["that"][2]
+    block = {t["name"]: t for t in tasks[build_i]["block"]}
+    copy = block["Copy kvm-qemu.sh there, verified against the pinned checksum"]["ansible.builtin.copy"]
+    assert copy["checksum"] == "{{ qemu_patched_kvm_qemu_sha256 }}" and (copy["owner"], copy["mode"]) == ("root", "0700")
+    cfg = next(v for k, v in block.items() if k.startswith("Write kvm-config.sh"))["ansible.builtin.copy"]
+    assert cfg["dest"].startswith("{{ qemu_patched_stage.path }}") and cfg["owner"] == "root"
+    run = next(v for k, v in block.items() if k.startswith("Run kvm-qemu.sh"))["ansible.builtin.shell"]
+    assert "cd {{ qemu_patched_stage.path }}" in run and "installer" not in run, "never cd into the cape tree"
+    defaults = yaml.safe_load((QEMU_TASKS.parent.parent / "defaults/main.yml").read_text())
+    assert len(defaults["qemu_patched_kvm_qemu_sha256"]) == 64
