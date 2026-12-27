@@ -100,3 +100,17 @@ def test_there_is_no_override_flag():
     gate = gate[:gate.index("deploy:") + 1200]
     for escape in ("FORCE", "SKIP_", "I_AM_", "NO_PROMPT", "YES=", "ALLOW_"):
         assert escape not in gate, f"an override ({escape}) defeats the mechanism"
+
+
+def test_configure_runs_every_role_so_it_always_prompts(pass_file):
+    """`make configure` runs all of site.yml, every console role included. It passed
+    VAULT_ARGS, so with a session password file it ran unattended where
+    `make deploy TAGS=hardening` could not (fixed 2026-12-27). Expanded from the
+    real recipe with a password file present, as the deploy tests above are."""
+    out = subprocess.run(
+        ["make", "-n", "configure", f"VAULT_PASS_FILE={pass_file}"],
+        cwd=ROOT, capture_output=True, text=True, timeout=120).stdout
+    assert "site.yml" in out, out[-400:]
+    run = out[out.rindex("ansible-playbook"):out.index("site.yml", out.rindex("ansible-playbook")) + 8]
+    assert "--ask-vault-pass" in run, run
+    assert "--vault-password-file" not in run, run

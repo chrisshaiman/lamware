@@ -408,7 +408,7 @@ configure:
 			-i inventory/hosts \
 			-u $(ANSIBLE_USER) \
 			--private-key $(ANSIBLE_KEY) \
-			$(VAULT_ARGS) \
+			$(CONFIGURE_VAULT_ARGS) \
 			site.yml
 	@echo "==> Configuration complete."
 
@@ -487,6 +487,11 @@ VAULT_CONSOLE_TAGS ?= hardening networking wireguard keycloak kvm all
 _deploy_tag_list    = $(subst $(comma),$(space),$(TAGS))
 _console_tags       = $(filter $(VAULT_CONSOLE_TAGS),$(_deploy_tag_list))
 DEPLOY_VAULT_ARGS   = $(if $(_console_tags),--ask-vault-pass,$(VAULT_ARGS))
+# `make configure` runs the whole of site.yml, so it always includes every console
+# role and always prompts, exactly as `make deploy TAGS=all` does. It used to pass
+# VAULT_ARGS, so a session password file let it run unattended where a deploy of
+# any one of those roles could not.
+CONFIGURE_VAULT_ARGS = --ask-vault-pass
 
 
 # ansible-deps — install the role and collections in requirements.yml, from GitHub at
