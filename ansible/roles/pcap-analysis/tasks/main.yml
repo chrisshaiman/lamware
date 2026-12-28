@@ -190,11 +190,11 @@
       [Install]
       WantedBy=timers.target
 
-- name: Enable the rules refresh timer
+- name: Set the rules refresh timer (off until AIDE excludes the rules)
   ansible.builtin.systemd:
     name: lamware-suricata-rules.timer
-    enabled: true
-    state: started
+    enabled: "{{ pcap_analysis_rules_timer_enabled }}"
+    state: "{{ 'started' if pcap_analysis_rules_timer_enabled else 'stopped' }}"
     daemon_reload: true
 
 # Through the unit, so the deploy exercises what the timer will run. The publisher
