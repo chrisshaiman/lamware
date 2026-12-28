@@ -56,7 +56,11 @@ PACKER_DIR      := packer
 # after `make vault-session`, every target below just works. Nothing to remember
 # and nothing to mistype, which is the point. `make vault-session-status` says which source is in use.
 VAULT_SESSION_FILE ?= /dev/shm/lamware-vault-$(shell id -u)
-VAULT_PASS_FILE    ?= $(firstword $(wildcard $(VAULT_SESSION_FILE)) $(HOME)/.vault_pass)
+# /dev/shm is writable by every local account, so the file is used only when it is a
+# plain file, ours, mode 600 and has no second link. Anything else is ignored, and
+# the targets prompt.
+VAULT_SESSION_TRUSTED = $(shell find "$(VAULT_SESSION_FILE)" -maxdepth 0 -type f -user "$$(id -u)" -perm 600 -links 1 2>/dev/null)
+VAULT_PASS_FILE    ?= $(firstword $(VAULT_SESSION_TRUSTED) $(HOME)/.vault_pass)
 VAULT_ARGS         ?= $(if $(wildcard $(VAULT_PASS_FILE)),--vault-password-file $(VAULT_PASS_FILE),--ask-vault-pass)
 ANSIBLE_DIR     := ansible
 SMOKE_DIR       := tests/smoke
@@ -546,11 +550,19 @@ vault-session:
 	@#
 	@# umask BEFORE the redirect, or the file exists world-readable for the
 	@# instant between creation and chmod.
+	@#
+	@# noclobber (O_EXCL) unless the file is already our own session: writing into
+	@# a file someone else made would hand them the password.
 	@bash -c 'umask 077; \
 	printf "Vault password (not echoed): "; \
 	IFS= read -rs PW; echo; \
 	if [ -z "$$PW" ]; then echo "    REFUSED: empty password."; exit 1; fi; \
-	printf "%s" "$$PW" > $(VAULT_SESSION_FILE)' 
+	if [ -z "$(VAULT_SESSION_TRUSTED)" ]; then set -o noclobber; fi; \
+	if ! printf "%s" "$$PW" 2>/dev/null > "$(VAULT_SESSION_FILE)"; then \
+		echo "    REFUSED: $(VAULT_SESSION_FILE) exists and is not a private file of yours."; \
+		echo "    Nothing was stored. See who made it (ls -l) before clearing it."; \
+		exit 1; \
+	fi'
 	@# Verify it DECRYPTS before reporting success. Without this the first symptom
 	@# of a typo is a failed deploy several minutes later, and the password looks
 	@# configured the whole time.
@@ -572,8 +584,11 @@ vault-session-clear:
 	@echo "==> Vault session cleared. Targets will prompt again."
 
 vault-session-status:
-	@if [ -f "$(VAULT_SESSION_FILE)" ]; then \
+	@if [ -n "$(VAULT_SESSION_TRUSTED)" ]; then \
 		echo "==> Vault session ACTIVE  ($(VAULT_SESSION_FILE))"; \
+	elif [ -e "$(VAULT_SESSION_FILE)" ] || [ -L "$(VAULT_SESSION_FILE)" ]; then \
+		echo "==> IGNORED: $(VAULT_SESSION_FILE) is not a private file of yours (plain, mode 600)."; \
+		echo "    See who made it (ls -l) before clearing it."; \
 	elif [ -f "$(HOME)/.vault_pass" ]; then \
 		echo "==> No session file; using the permanent $(HOME)/.vault_pass"; \
 	else \

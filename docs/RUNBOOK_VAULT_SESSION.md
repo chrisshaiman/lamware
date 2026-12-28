@@ -18,6 +18,10 @@ A typo is rejected on the spot and nothing is stored — otherwise the first
 symptom would be a failed deploy several minutes later, with the password
 looking configured the whole time.
 
+Any local account can create files in `/dev/shm`, so `make` uses the file only when
+it is a plain file you own with mode 600, and `make vault-session` refuses to write
+into any other file. `make vault-session-status` says `IGNORED` when one is there.
+
 `/dev/shm` is tmpfs: RAM-backed, wiped on reboot, never written to the SSD. The
 convenience is opt-in per boot rather than a secret living on disk indefinitely.
 
