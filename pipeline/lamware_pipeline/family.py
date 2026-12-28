@@ -68,7 +68,8 @@ ALIASES = {
     "loki": "lokibot", "lokipws": "lokibot",
 }
 
-_NOT_A_NAME = frozenset({"", "unknown", "n/a", "none", "null", "?"})
+# "stub" is the llm-stub test model's fixed answer, not a family.
+_NOT_A_NAME = frozenset({"", "unknown", "n/a", "none", "null", "?", "stub"})
 
 
 def canonical(name: object) -> str:
@@ -157,10 +158,11 @@ SOURCES = (
     ("cape_signatures", "own"),     # behaviour signatures that name a family
     ("go_module", "own"),
     ("dotnet_namespace", "own"),
-    ("yara_rules", "own"),          # triage rules on the original, usually packed, file
-    ("cape_other", "own"),          # ClamAV, similarity engines
     ("bazaar", "outside"),
     ("virustotal", "outside"),
+    # Ours, but weaker than a community label: broad matches, not on unpacked code.
+    ("yara_rules", "own"),          # triage rules on the original, usually packed, file
+    ("cape_other", "own"),          # ClamAV, similarity engines
     ("evasion_analysis", "model"),
     ("llm_interpretation", "model"),
 )

@@ -148,9 +148,12 @@ def test_capes_virustotal_name_is_an_outside_label():
     assert (ev["source"], ev["independent"]) == ("virustotal", 0)
 
 
-def test_every_own_source_ranks_above_every_label_and_model():
-    kinds = [kind for _, kind in SOURCES]
-    assert kinds == sorted(kinds, key=["own", "outside", "model"].index)
+def test_specific_evidence_ranks_above_labels_and_everything_above_models():
+    """Only the broad matches (rules on the packed original, AV-style engines) rank
+    below a community label. A model's guess is always last."""
+    broad = {"yara_rules", "cape_other"}
+    order = [("broad" if name in broad else kind) for name, kind in SOURCES]
+    assert order == sorted(order, key=["own", "outside", "broad", "model"].index)
 
 
 def test_different_spellings_do_not_disagree():
@@ -291,3 +294,18 @@ def test_the_summary_writer_is_given_the_evidence_on_single_lines():
     assert "decided by: cape_config" in lines[0] and "DISAGREE" not in lines[1]
     assert not any("\n" in ln for ln in lines) and any("QuasarRAT" in ln for ln in lines)
     assert len(ig.family_lines({"family": "emotet"})) == 1
+
+
+def test_a_community_label_outranks_a_rule_on_the_packed_original_but_not_the_model():
+    report = {"bazaar_family": "njRAT", "llm_interpretation": _llm("nanocore"),
+              "triage": {"yara_matches": [{"rule": "Win_Emotet_Loader"}]}}
+    assert determine_family(report) == "njrat" and report["_family_source"] == "bazaar"
+    ev = family_evidence(report)
+    assert ev["disagree"] and "emotet" in ev["names"], "the weaker match is still shown"
+    del report["bazaar_family"]
+    assert determine_family(report) == "emotet", "with no label, a rule still beats the model"
+
+
+def test_the_test_models_fixed_answer_is_not_a_family():
+    report = {"llm_interpretation": _llm("stub")}
+    assert determine_family(report) == "unknown" and family_evidence(report)["names"] == {}
