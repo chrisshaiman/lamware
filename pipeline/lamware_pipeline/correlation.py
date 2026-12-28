@@ -7,12 +7,11 @@ for backward compatibility. This module retains determine_family(),
 calculate_severity(), and build_mitre_mapping() — the family-detection
 priority chain, severity scoring, and MITRE ATT&CK mapping helpers.
 """
-import re
-
 from .correlation_rules import (  # noqa: F401  (back-compat public re-exports)
     correlation_warnings,
     cross_correlate,
 )
+from .family import family_evidence
 
 __all__ = [
     "determine_family",
@@ -24,185 +23,16 @@ __all__ = [
 
 
 def determine_family(report: dict) -> str:
-    """Determine malware family using a priority chain of signals.
+    """The family the report's best evidence names, or "unknown".
 
-    Priority order (highest confidence first):
-    0. MalwareBazaar signature — threat intel community consensus
-    1. Cape extracted configs — curated family tag from config extraction
-    2. Cape malfamily — CAPE's own signature-based family detection
-    3. Go offensive module match — definitive build provenance
-    4. .NET namespace match — distinctive namespace patterns
-    5. LLM family guess — highest intelligence, full context analysis
-    6. YARA rule-derived — broadest match, most false positives
-
-    Each level is tried in order. If a high-confidence signal exists,
-    lower signals are ignored to avoid false positives from generic
-    YARA rules overriding accurate LLM or Cape detection.
+    Records how it was reached: `_family_source` (the winning source, as before) and
+    `family_evidence` (every source's name, what matched, and whether they agree).
+    Ranking and matching are in lamware_pipeline.family.
     """
-    cape = report.get("cape", {})
-    triage = report.get("triage", {})
-
-    def _result(family: str, source: str) -> str:
-        """Tag the report with the detection source for logging."""
-        report["_family_source"] = source
-        return family
-
-    # --- Priority 0: MalwareBazaar signature (community consensus) ---
-    bazaar_family = report.get("bazaar_family", "")
-    if bazaar_family and bazaar_family.lower() not in ("", "unknown", "n/a", "none"):
-        return _result(bazaar_family.lower(), "bazaar")
-
-    # --- Priority 1: Cape extracted configs (highest confidence) ---
-    for cfg in cape.get("extracted_configs", []):
-        if isinstance(cfg, dict):
-            family = cfg.get("family", "") or cfg.get("malware", "")
-            if family:
-                return _result(family.lower(), "cape_config")
-
-    # --- Priority 2: Cape signature families ---
-    cape_families = {}
-    for sig in cape.get("signatures", []):
-        families = sig.get("families", [])
-        if isinstance(families, list):
-            for fam in families:
-                if fam:
-                    cape_families[fam.lower()] = cape_families.get(fam.lower(), 0) + 1
-    if cape_families:
-        return _result(max(cape_families, key=cape_families.get), "cape_signatures")
-
-    # --- Priority 3: Go offensive module/function match ---
-    go_data = report.get("go_analysis", {})
-    if go_data.get("analysis_success"):
-        for s in go_data.get("strings_of_interest", []):
-            if not isinstance(s, dict):
-                continue
-            if s.get("type") == "offensive_tool":
-                # Extract family name from the description
-                context = s.get("context", "")
-                if "sliver" in context.lower():
-                    return _result("sliver", "go_module")
-                if "merlin" in context.lower():
-                    return _result("merlin", "go_module")
-                if "geacon" in context.lower():
-                    return _result("cobaltstrike (geacon)", "go_module")
-                if "chisel" in context.lower():
-                    return _result("chisel", "go_module")
-                if "prince" in context.lower():
-                    return _result("prince ransomware", "go_module")
-                if "skuld" in context.lower():
-                    return _result("skuld stealer", "go_module")
-                # Generic offensive tool
-                return _result(s.get("value", "unknown go tool").split("/")[-1].lower(), "go_module")
-
-    # --- Priority 3b: Evasion hunter likely behavior ---
-    evasion = report.get("evasion_analysis", {})
-    if evasion.get("enabled") and evasion.get("analysis"):
-        likely = evasion["analysis"].get("likely_behavior_if_not_evading", "").lower()
-        if likely:
-            known_names = [
-                "sliver", "merlin", "cobaltstrike", "cobalt strike",
-                "emotet", "asyncrat", "nanocore", "remcos",
-                "bianlian", "lockbit", "blackcat",
-            ]
-            for name in known_names:
-                if name in likely:
-                    return _result(name.replace(" ", ""), "evasion_analysis")
-
-    # --- Priority 4: .NET namespace match ---
-    dotnet_data = report.get("dotnet_analysis", {})
-    if dotnet_data.get("analysis_success"):
-        source = dotnet_data.get("decompilation", {}).get("source", "")
-        dotnet_families = {
-            "nanocore": ["NanoCore", "NanoCore.ClientPlugin"],
-            "asyncrat": ["AsyncRAT", "AsyncClient"],
-            "quasar": ["Quasar.Client", "Quasar.Common"],
-            "njrat": ["njRAT", "njRat"],
-            "darkcomet": ["DarkComet"],
-            "agenttesla": ["AgentTesla"],
-            "remcos": ["Remcos"],
-            "warzone": ["Warzone", "Ave_Maria"],
-            "orcus": ["Orcus"],
-        }
-        for family, patterns in dotnet_families.items():
-            for pattern in patterns:
-                if pattern in source:
-                    return _result(family, "dotnet_namespace")
-
-    # --- Priority 5: LLM family guess ---
-    llm_family = (report.get("llm_interpretation", {})
-                  .get("analysis", {})
-                  .get("malware_family_guess", ""))
-    if llm_family and llm_family.lower() not in ("unknown", ""):
-        # Normalize long LLM descriptions to a short family name
-        llm_lower = llm_family.lower()
-        # Check for known families in the LLM's verbose description
-        known_names = [
-            # C2 frameworks
-            "sliver", "merlin", "cobaltstrike", "cobalt strike",
-            "meterpreter", "metasploit", "havoc", "brute ratel",
-            "bruteratel", "mythic", "poshc2",
-            # Banking/loader
-            "emotet", "trickbot", "qakbot", "qbot", "icedid",
-            "dridex", "pikabot", "smokeloader", "guloader",
-            "bumblebee", "darkgate",
-            # RATs
-            "asyncrat", "nanocore", "remcos", "agenttesla",
-            "njrat", "darkcomet", "quasar", "warzone", "netwire",
-            "orcus", "xworm", "dcrat", "venom rat", "venomrat",
-            "lime rat", "limerat",
-            # Stealers
-            "formbook", "lokibot", "raccoon", "redline", "vidar",
-            "lumma", "stealc", "rhadamanthys", "mystic stealer",
-            # Ransomware
-            "lockbit", "blackcat", "alphv", "conti", "ryuk",
-            "royal", "akira", "play", "medusa", "clop",
-            "bianlian", "rhysida", "blackbasta",
-            # Other
-            "amadey", "systembc", "socks5systemz",
-        ]
-        for name in known_names:
-            if name in llm_lower:
-                return _result(name.replace(" ", ""), "llm_interpretation")
-
-        # Fallback: extract a clean short name from the LLM description.
-        # LLM often produces "VB6 dropper/downloader (likely guloader...)"
-        # Strip parenthetical qualifiers and take the first meaningful phrase.
-        # Remove parenthetical notes like "(likely ...)" or "(possibly ...)"
-        cleaned = re.sub(r"\s*\(.*?\)", "", llm_family).strip()
-        # Remove common filler words
-        cleaned = re.sub(r"(?i)\b(likely|possibly|probably|variant of|appears to be|based on)\b", "", cleaned).strip()
-        # Collapse whitespace and truncate
-        cleaned = re.sub(r"\s+", " ", cleaned).strip()
-        if cleaned:
-            return _result(cleaned[:50].lower(), "llm_interpretation")
-        return _result(llm_family[:50].lower(), "llm_interpretation")
-
-    # --- Priority 6: YARA rule-derived (last resort) ---
-    yara_families = {}
-    known_yara_families = [
-        "emotet", "trickbot", "qakbot", "qbot", "icedid", "dridex",
-        "cobalt", "cobaltstrike", "agenttesla", "formbook",
-        "lokibot", "remcos", "njrat", "asyncrat", "nanocore",
-        "darkcomet", "quasar", "warzone", "netwire", "orcus",
-        "raccoon", "redline", "vidar", "lumma", "stealc",
-        "lockbit", "blackcat", "alphv", "conti", "ryuk", "revil",
-        "guloader", "smokeloader", "amadey", "systembc",
-        "bianlian", "sliver",
-    ]
-    # Exclude overly generic rules that cause false positives
-    generic_rules = ["meterpreter", "metasploit", "hacktool", "generic", "suspicious"]
-    for match in triage.get("yara_matches", []):
-        rule = match.get("rule", "").lower()
-        # Skip generic rules
-        if any(g in rule for g in generic_rules):
-            continue
-        for family in known_yara_families:
-            if family in rule:
-                yara_families[family] = yara_families.get(family, 0) + 1
-    if yara_families:
-        return _result(max(yara_families, key=yara_families.get), "yara_rules")
-
-    return _result("unknown", "none")
+    evidence = family_evidence(report)
+    report["family_evidence"] = evidence
+    report["_family_source"] = evidence["source"]
+    return evidence["family"]
 
 
 # Family sources that come from a MODEL rather than from code. `evasion_analysis`

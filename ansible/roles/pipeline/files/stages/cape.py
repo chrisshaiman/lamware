@@ -18,6 +18,7 @@ from pathlib import Path
 import requests
 from lamware_pipeline.cape_guest import MACHINE_REQUIRED
 from lamware_pipeline.config import PipelineConfig
+from lamware_pipeline.family import summarise_detections
 from lamware_shared import safe_write
 from lamware_shared.cape_payloads import CAPE_STORAGE, PAYLOAD_SUBDIRS
 
@@ -779,6 +780,12 @@ def extract_cape_intel(cape_data: dict, output_dir: Path = None) -> dict:
     configs = cape_data_section.get("configs", [])
     if configs:
         intel["extracted_configs"] = configs
+
+    # The families CAPE named (YARA on unpacked payloads, behaviour, VirusTotal), with
+    # what matched. Dropped here until 2026-12-28, so a named sample read "unknown".
+    detections = summarise_detections(full_report)
+    if detections:
+        intel["detections"] = detections
 
     # CAPE payloads (unpacked/injected code extracted by Cape)
     payloads = cape_data_section.get("payloads", [])
