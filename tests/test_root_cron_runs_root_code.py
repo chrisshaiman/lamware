@@ -149,7 +149,7 @@ def _cleanup_task() -> dict:
                 if (t.get("name") or "").startswith("Remove root cron lines from cape2.sh"))
 
 
-def test_the_role_removes_exactly_the_three_dead_lines(tmp_path):
+def test_the_role_removes_exactly_the_dead_lines(tmp_path):
     if not shutil.which("bash"):
         pytest.skip("bash not available")
     script = Environment().from_string(_cleanup_task()["ansible.builtin.shell"]).render(**CAPE_DEFAULTS)
@@ -160,21 +160,21 @@ def test_the_role_removes_exactly_the_three_dead_lines(tmp_path):
     stub.chmod(0o755)
     env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env).stdout
-    assert "removed: 3" in out, out
+    assert "removed: 4" in out, out
     kept = store.read_text().splitlines()
     assert [ln for ln in kept if ln] == [
         ln for ln in HOST_CRONTAB.splitlines()
-        if not re.search("smtp_sinkhole|signal newnym|chown mongodb:mongodb /data", ln)]
+        if not re.search("smtp_sinkhole|signal newnym|chown mongodb:mongodb /data|suricata-update", ln)]
     again = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env).stdout
     assert "removed" not in again, "not idempotent"
 
 
 def test_the_host_crontab_after_cleanup_passes_check_20_shape():
-    """The three removed lines are exactly the ones check 20 would flag on the host:
+    """The removed lines include the ones check 20 would flag on the host:
     smtp_sinkhole under cape's tree, and /data owned by mongodb."""
     pats = [re.compile(p) for p in CAPE_DEFAULTS["cape_root_cron_retired"]]
     removed = [ln for ln in HOST_CRONTAB.splitlines() if any(p.search(ln) for p in pats)]
-    assert len(removed) == 3
+    assert len(removed) == 4
 
 
 # --- check 21: the same test for root's systemd units (V8) -----------------------

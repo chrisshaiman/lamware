@@ -71,6 +71,18 @@ cape_root_cron_retired:
   - 'cd /opt/CAPEv2/utils/ && \./smtp_sinkhole\.sh'
   - 'signal newnym'
   - 'chown mongodb:mongodb /data -R'
+  - 'suricata-update --suricata /usr/bin/suricata'
+
+# Services cape2.sh and package defaults leave enabled that nothing here uses
+# (checked on the host 2026-12-27). Stopped and masked; see the task.
+cape_unused_services:
+  - suricata.service             # CAPE's suricata module is off; the pipeline runs its own in a container
+  - openvpn.service              # no configuration exists
+  - uwsgi.service                # no applications; cape-web is its own unit
+  - uml-utilities.service        # the package stays: kvm-qemu.sh installs it to build QEMU
+  - podman.socket                # root's API socket; the units call podman directly
+  - podman-auto-update.timer     # no container opts in; images are pinned by digest
+  - podman-auto-update.service
 
 # CAPE web UI login (V13): one human account; its generated password is kept here,
 # root 0600. Read it with `sudo cat`. The `cape` superuser stays unusable (API token).
