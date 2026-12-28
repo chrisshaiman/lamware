@@ -348,6 +348,13 @@ echo "[12/43] CONTAINMENT: detonation network cannot leave the box..."
 # continuous version, reading counters every five minutes.
 MGMT_IF="{{ management_interface }}"
 AIRGAP_FAIL=""
+# The rules and this check read the same variable, so a wrong name would satisfy
+# both. Compare it with the interface the host really uses.
+DEFAULT_IF=$(ip -4 route show default 2>/dev/null \
+             | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | sort -u | paste -sd, -)
+if [ "$DEFAULT_IF" != "$MGMT_IF" ]; then
+    AIRGAP_FAIL="rules name $MGMT_IF but the default route uses ${DEFAULT_IF:-no interface}"
+fi
 for fam in iptables ip6tables; do
     for pair in "${MGMT_IF}:internet" "wg0:management"; do
         oif="${pair%%:*}"; label="${pair##*:}"
