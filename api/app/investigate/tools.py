@@ -877,10 +877,16 @@ def _get_pcap_summary(args: dict, report: dict) -> dict:
             except (TypeError, ValueError):
                 size = f"<unserializable: {type(v).__name__}>"
             top_keys[k] = f"<truncated — {size} bytes>"
-        return {
+        trimmed = {
             "note": "pcap_analysis exceeded 50KB — showing top-level keys only",
             "keys": top_keys,
         }
+        # Zeek's logs alone pass 50KB on almost every run, which hid the IDS result
+        # (or its failure) every time. It is small, so it stays.
+        suricata = pcap.get("suricata") if isinstance(pcap, dict) else None
+        if isinstance(suricata, dict) and len(json.dumps(suricata)) <= 20480:
+            trimmed["suricata"] = suricata
+        return trimmed
     return {"pcap_analysis": pcap}
 
 

@@ -98,3 +98,14 @@ def test_the_openai_leg_reports_its_stop_reason_in_anthropic_terms(ig, finish, s
         FakeHttp(finish), "http://litellm", "k", "local-qwen", "sys", "prompt", 100)
     assert (text, got) == (WHOLE, stop)
     assert usage["output_tokens"] == 20
+
+
+def test_a_failed_ids_run_reaches_the_summary_as_a_failure(ig, monkeypatch):
+    """With no alerts and no Zeek summary the section was skipped entirely, so a
+    broken Suricata and a quiet sample looked the same to the summary."""
+    monkeypatch.setattr(ig, "emit", lambda _m: None)
+    c = FakeAnthropic(WHOLE, "end_turn", 9000)
+    cfg = {**ig.DEFAULT_CONFIG, "summary_model": "eval-haiku55"}
+    ids = {"alerts": [], "summary": {}, "error": "loaded only 0 rules"}
+    ig.run_summarize(c, {"pcap_analysis": {"suricata": ids}}, cfg)
+    assert "IDS detection did NOT work on this run: loaded only 0 rules" in str(c.calls[0])

@@ -1,0 +1,47 @@
+#!/bin/bash
+# Managed by Ansible (roles/pcap-analysis).
+# Refresh the pipeline's Suricata rules: download as lamware-fetch, check, then
+# replace. The live file is untouched unless the new one loads.
+#
+# lamware-fetch writes to a pipe, not to a file root reads later, so it cannot hand
+# root a link. The rules are text from a public site over TLS; they are parsed only
+# in the analysis container, which has no network.
+set -euo pipefail
+cd /
+
+URL="{{ suricata_rules_url }}"
+LIVE="{{ pcap_analysis_install_dir }}/rules/emerging-all.rules"
+NEW_DIR="{{ pcap_analysis_install_dir }}/rules-new"
+NEW="$NEW_DIR/emerging-all.rules"
+MIN_RULES=10000
+
+say() { echo "lamware-suricata-rules: $*"; }
+refuse() { say "REFUSED: $*; keeping the current rules" >&2; : > "$NEW"; exit 1; }
+
+umask 022
+published=$(runuser -u {{ build_fetch_user | default('lamware-fetch') }} -- \
+    curl --proto '=https' --fail --silent --show-error --max-time 300 --max-filesize 300000000 \
+         --write-out '%{stderr}%header{last-modified}' "$URL" 2>&1 >"$NEW") \
+    || refuse "download failed: ${published:0:200}"
+
+count() { grep -cE '^alert ' "$1" || true; }
+new=$(count "$NEW")
+[ "$new" -ge "$MIN_RULES" ] || refuse "only $new rules in the download"
+if [ -s "$LIVE" ]; then
+    old=$(count "$LIVE")
+    # A ruleset does not shrink by a fifth overnight; a truncated one does.
+    [ "$((new * 5))" -ge "$((old * 4))" ] || refuse "$new rules, down from $old"
+fi
+
+# The file's date is the publisher's, so its age is the rules' age.
+[ -n "$published" ] || refuse "no publication date"   # date -d "" means today
+stamp=$(date -u -d "$published" +%s 2>/dev/null) || refuse "no publication date: ${published:0:80}"
+[ "$stamp" -le "$(( $(date +%s) + 86400 ))" ] || refuse "published in the future: $published"
+touch -d "@$stamp" "$NEW"
+chown root:root "$NEW"; chmod 0644 "$NEW"
+
+checked=$(runuser -u pipeline -- "{{ pcap_analysis_install_dir }}/run-pcap-analysis" --check-rules "$NEW_DIR") \
+    || refuse "Suricata does not load it: ${checked:0:300}"
+
+mv -T "$NEW" "$LIVE"
+say "installed $new rules published $published: $checked"

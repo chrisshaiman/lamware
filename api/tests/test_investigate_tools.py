@@ -436,6 +436,15 @@ def test_get_pcap_summary_large_truncation():
     assert "pcap_analysis" not in result
 
 
+def test_get_pcap_summary_keeps_the_ids_result_when_zeek_is_large():
+    """Zeek's logs pass 50KB on almost every run, which hid Suricata every time."""
+    ids = {"alerts": [], "summary": {}, "error": "Suricata loaded only 0 rules"}
+    result = _get_pcap_summary({}, {"pcap_analysis": {"zeek": {"conn": "x" * 60000}, "suricata": ids}})
+    assert "note" in result and result["suricata"] == ids
+    big = {"alerts": ["y" * 60000]}
+    assert "suricata" not in _get_pcap_summary({}, {"pcap_analysis": {"zeek": "x", "suricata": big}})
+
+
 # ---------------------------------------------------------------------------
 # Argument validation at the dispatch boundary
 # ---------------------------------------------------------------------------

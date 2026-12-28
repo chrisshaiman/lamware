@@ -708,6 +708,9 @@ def run_pipeline(sample_path: Path, task_id: str, original_name: str = "",
             zeek_summary = pcap_result.get("zeek", {}).get("summary", {})
             suricata_summary = pcap_result.get("suricata", {}).get("summary", {})
             log.info("  Zeek: %s connections, %s DNS, %s HTTP, %s TLS", zeek_summary.get('total_connections', 0), zeek_summary.get('dns_queries', 0), zeek_summary.get('http_transactions', 0), zeek_summary.get('tls_sessions', 0))
+            suricata_error = pcap_result.get("suricata", {}).get("error")
+            if suricata_error:
+                log.warning("  Suricata: %s", suricata_error)
             alerts = suricata_summary.get('unique_alerts', 0)
             if alerts:
                 log.info("  Suricata: %s unique alerts", alerts)

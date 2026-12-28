@@ -16,10 +16,16 @@ License: Apache 2.0
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
+
+
+# Loading 51,841 rules takes about 16 s of one CPU on the host (2026-12-27).
+SURICATA_TIMEOUT = {{ pcap_analysis_suricata_timeout }}
 
 
 def run_zeek(pcap_path: str, work_dir: str) -> dict:
@@ -111,6 +117,45 @@ def run_zeek(pcap_path: str, work_dir: str) -> dict:
     return output
 
 
+RULES_DIR = "/rules"
+# Suricata exits 0 and writes no alerts when it loaded no rules at all, which is
+# how every report said "0 alerts" until 2026-12-27. So the rule count it prints is
+# read, and a run without a working ruleset is an error, never an empty result.
+MIN_RULES = 10000
+MAX_FAILED_SHARE = 0.05
+STALE_AFTER_DAYS = 14
+_LOADED = re.compile(r"(\d+) rules successfully loaded, (\d+) rules failed")
+
+
+def rules_status(log: str, returncode: int, rules_dir: str = RULES_DIR) -> dict:
+    """What Suricata loaded, how old the rules are, and "error" if it cannot detect."""
+    m = _LOADED.search(log)
+    loaded, failed = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    status: dict = {"loaded": loaded, "failed": failed}
+    # A rule file's mtime is the date its publisher last changed it.
+    times = [p.stat().st_mtime for p in Path(rules_dir).glob("*.rules")]
+    if times:
+        status["published"] = time.strftime("%Y-%m-%d", time.gmtime(max(times)))
+        status["age_days"] = max(0, int((time.time() - max(times)) // 86400))
+        status["stale"] = status["age_days"] > STALE_AFTER_DAYS
+    if returncode != 0:
+        tail = " ".join(log.strip().splitlines()[-2:])[-300:]
+        status["error"] = f"Suricata exited {returncode}: {tail}"
+    elif loaded < MIN_RULES:
+        status["error"] = f"Suricata loaded only {loaded} rules ({failed} failed), so it could not detect anything"
+    elif failed > (loaded + failed) * MAX_FAILED_SHARE:
+        status["error"] = f"{failed} of {loaded + failed} Suricata rules failed to load"
+    return status
+
+
+def check_rules() -> dict:
+    """Load the mounted rules without a capture (suricata -T)."""
+    result = subprocess.run(
+        ["suricata", "-T", "-v", "-l", tempfile.mkdtemp(prefix="rules_")],
+        capture_output=True, text=True, timeout=SURICATA_TIMEOUT)
+    return rules_status(result.stdout + result.stderr, result.returncode)
+
+
 def run_suricata(pcap_path: str, work_dir: str) -> dict:
     """Run Suricata on the PCAP and parse alerts."""
     suricata_dir = os.path.join(work_dir, "suricata")
@@ -120,13 +165,16 @@ def run_suricata(pcap_path: str, work_dir: str) -> dict:
         ["suricata", "-r", pcap_path,
          "-l", suricata_dir,
          "--set", f"default-log-dir={suricata_dir}",
+         "-v",            # prints how many rules loaded
          "-k", "none"],  # disable checksum validation
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=SURICATA_TIMEOUT,
     )
 
     output = {"alerts": [], "summary": {}}
+    output["rules"] = rules_status(result.stdout + result.stderr, result.returncode)
+    error = output["rules"].pop("error", None)
 
     # Parse eve.json (Suricata's JSON event log)
     eve_path = os.path.join(suricata_dir, "eve.json")
@@ -172,14 +220,26 @@ def run_suricata(pcap_path: str, work_dir: str) -> dict:
             "unique_alerts": len(unique_alerts),
             "categories": list(set(a["category"] for a in unique_alerts if a["category"])),
         }
+    elif not error:
+        error = "Suricata wrote no event log"
 
+    if error:
+        # Keep any alert it did raise, but no summary: a count beside a failure
+        # reads as a result.
+        output["error"] = error
+        output["summary"] = {}
     return output
 
 
 def main():
     if len(sys.argv) != 2:
-        print(json.dumps({"error": "Usage: analyze-pcap.py <pcap_path>"}))
+        print(json.dumps({"error": "Usage: analyze-pcap.py <pcap_path> | --check-rules"}))
         sys.exit(1)
+
+    if sys.argv[1] == "--check-rules":
+        status = check_rules()
+        print(json.dumps(status))
+        sys.exit(1 if "error" in status else 0)
 
     pcap_path = sys.argv[1]
     if not os.path.exists(pcap_path):
@@ -205,7 +265,7 @@ def main():
     # Run Suricata
     try:
         result["suricata"] = run_suricata(pcap_path, work_dir)
-        print(f"Suricata: {result['suricata'].get('summary', {})}", file=sys.stderr)
+        print(f"Suricata: {result['suricata'].get('error') or result['suricata']['summary']}", file=sys.stderr)
     except subprocess.TimeoutExpired:
         result["suricata"] = {"error": "timeout"}
     except Exception as e:

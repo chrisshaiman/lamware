@@ -44,7 +44,9 @@ def predicates(report: dict, report_dir: str) -> dict[str, bool]:
         "cape.memory_dump_requested": g("cape", "memory_dump_requested") is True,
         "pcap.has_pcap": (g("pcap_analysis", "pcap_size") or 0) > 0,
         "pcap.zeek_ran": _nonempty(g("pcap_analysis", "zeek")),
-        "pcap.suricata_ran": _nonempty(g("pcap_analysis", "suricata")),
+        # An error is a non-empty dict too; it is not a run.
+        "pcap.suricata_ran": (_nonempty(g("pcap_analysis", "suricata"))
+                              and not g("pcap_analysis", "suricata", "error")),
         "volatility.plugins_ran": _nonempty(g("volatility", "plugins_run")),
         "dotnet.succeeded": g("dotnet_analysis", "analysis_success") is True,
         "ghidra.analyzed_files": _nonempty(g("ghidra", "analyzed_files")),

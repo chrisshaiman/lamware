@@ -17,7 +17,18 @@
   loop:
     - "{{ pcap_analysis_install_dir }}"
     - "{{ pcap_analysis_install_dir }}/build"
-    - "{{ pcap_analysis_install_dir }}/rules"
+
+# The rules are public, and the container reads them as a uid that is nobody on the
+# host: 0750 here is why it saw an empty directory. The parent stays 0750, so this
+# opens them to the container and to no other account.
+- name: Create the rules directories (readable by the container's uid)
+  ansible.builtin.file:
+    path: "{{ pcap_analysis_install_dir }}/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [rules, rules-new]
 
 - name: Create the data directories (pipeline's; ADR-025)
   # Runtime output only. Everything else under the install directory is
@@ -66,14 +77,6 @@
   ansible.builtin.template:
     src: suricata.yaml.j2
     dest: "{{ pcap_analysis_install_dir }}/build/suricata.yaml"
-    owner: root
-    group: lamware
-    mode: "0644"
-
-- name: Download Suricata rules (ET Open)
-  ansible.builtin.get_url:
-    url: "{{ suricata_rules_url }}"
-    dest: "{{ pcap_analysis_install_dir }}/rules/emerging-all.rules"
     owner: root
     group: lamware
     mode: "0644"
@@ -137,3 +140,84 @@
     src: "{{ pcap_analysis_install_dir }}/run-pcap-analysis"
     dest: /usr/local/bin/run-pcap-analysis
     state: link
+
+# --- Suricata rules ------------------------------------------------------------
+# After the image and wrapper, because a ruleset is accepted only if that image's
+# Suricata loads it.
+- name: Install the rules refresh script (root only)
+  ansible.builtin.template:
+    src: lamware-suricata-rules.sh.j2
+    dest: /usr/local/sbin/lamware-suricata-rules
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Deploy the rules refresh service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/lamware-suricata-rules.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (roles/pcap-analysis).
+      [Unit]
+      Description=Refresh the pipeline's Suricata rules
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      WorkingDirectory=/
+      ExecStart=/usr/local/sbin/lamware-suricata-rules
+      TimeoutStartSec=15min
+
+- name: Deploy the rules refresh timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/lamware-suricata-rules.timer
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (roles/pcap-analysis).
+      [Unit]
+      Description=Refresh the pipeline's Suricata rules daily
+
+      [Timer]
+      OnCalendar={{ pcap_analysis_rules_calendar }}
+      RandomizedDelaySec=20min
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+
+- name: Enable the rules refresh timer
+  ansible.builtin.systemd:
+    name: lamware-suricata-rules.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# Through the unit, so the deploy exercises what the timer will run. The publisher
+# being down must not fail a deploy; the check below decides whether we can detect.
+- name: Refresh the rules now
+  ansible.builtin.systemd:
+    name: lamware-suricata-rules.service
+    state: started
+  register: pcap_analysis_rules_refresh
+  failed_when: false
+
+- name: Suricata loads the installed rules
+  ansible.builtin.command:
+    cmd: "{{ pcap_analysis_install_dir }}/run-pcap-analysis --check-rules {{ pcap_analysis_install_dir }}/rules"
+    chdir: /
+  become: true
+  become_user: pipeline
+  register: pcap_analysis_rules_check
+  changed_when: false
+
+- name: Report the rules in use
+  ansible.builtin.debug:
+    msg: >-
+      {{ pcap_analysis_rules_check.stdout }}
+      {{ '(the refresh failed: journalctl -u lamware-suricata-rules)'
+         if pcap_analysis_rules_refresh.msg is defined else '' }}
