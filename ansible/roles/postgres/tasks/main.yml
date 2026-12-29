@@ -176,6 +176,22 @@
     or not postgres_alembic_samples_check.query_result[0].exists
   changed_when: true
 
+# The API and the pipeline share this database role, and audit_log records what web
+# users did. Nothing updates or deletes its rows, so the role may only add and read
+# them: a compromised pipeline cannot rewrite the record. Granting on ALL_IN_SCHEMA
+# and revoking after would hand the rights back for a moment on every deploy.
+- name: List the tables the pipeline user may change
+  become: true
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ postgres_db_name }}"
+    query: >-
+      SELECT relname FROM pg_class
+      WHERE relnamespace = 'public'::regnamespace
+        AND relkind IN ('r', 'p', 'v', 'm', 'f') AND relname <> 'audit_log'
+      ORDER BY relname
+  register: postgres_writable_tables
+
 - name: Grant table privileges to pipeline user
   become: true
   become_user: postgres
@@ -183,9 +199,32 @@
     database: "{{ postgres_db_name }}"
     roles: "{{ postgres_db_user }}"
     type: table
-    objs: ALL_IN_SCHEMA
+    objs: "{{ postgres_writable_tables.query_result | map(attribute='relname') | join(',') }}"
     privs: SELECT,INSERT,UPDATE,DELETE
     schema: public
+
+- name: Let the pipeline user add and read audit rows
+  become: true
+  become_user: postgres
+  community.postgresql.postgresql_privs:
+    database: "{{ postgres_db_name }}"
+    roles: "{{ postgres_db_user }}"
+    type: table
+    objs: audit_log
+    privs: SELECT,INSERT
+    schema: public
+
+- name: Never let the pipeline user change or remove audit rows
+  become: true
+  become_user: postgres
+  community.postgresql.postgresql_privs:
+    database: "{{ postgres_db_name }}"
+    roles: "{{ postgres_db_user }}"
+    type: table
+    objs: audit_log
+    privs: UPDATE,DELETE,TRUNCATE
+    schema: public
+    state: absent
 
 - name: Grant sequence privileges to pipeline user
   become: true
