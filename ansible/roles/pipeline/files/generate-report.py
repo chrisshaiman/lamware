@@ -35,6 +35,7 @@ SOURCE_COLORS = {
     "Ghidra": "#4caf50",
     "AI Reverse Engineering": "#e91e63",
     "Summary": "#607d8b",
+    "Suricata": "#009688",
 }
 
 
@@ -404,6 +405,39 @@ def sample_sha256(report: dict) -> str:
     return "unknown"
 
 
+#: Which badge a family's source gets. Every family used to print as "AI Reverse
+#: Engineering", including the ones no model had named.
+_FAMILY_BADGES = {
+    "cape_config": "Cape", "cape_yara": "Cape", "cape_signatures": "Cape", "cape_other": "Cape",
+    "suricata": "Suricata", "go_module": "Triage", "yara_rules": "Triage", "dotnet_namespace": "Decompiled code",
+    "bazaar": "Outside label", "virustotal": "Outside label",
+    "evasion_analysis": "AI Reverse Engineering", "llm_interpretation": "AI Reverse Engineering",
+}
+
+
+def family_badge(report: dict) -> str:
+    """The badge for where the family came from. Reports without a source keep the old one."""
+    source = report.get("_family_source")
+    if source == "none":
+        return "No evidence"
+    return _FAMILY_BADGES.get(source, "AI Reverse Engineering")
+
+
+def render_family_evidence(report: dict) -> str:
+    """What each source called the sample, and whether they agree. "" for older reports."""
+    ev = report.get("family_evidence")
+    entries = [e for e in (ev.get("entries") or []) if isinstance(e, dict)] if isinstance(ev, dict) else []
+    if not entries:
+        return ""
+    kinds = {"own": "our evidence", "outside": "outside label", "model": "AI reading"}
+    rows = "".join(f"<li>{escape_html(str(e.get('text', '')))} "
+                   f"<em>({escape_html(kinds.get(e.get('kind'), '?'))})</em></li>" for e in entries[:10])
+    verdict = ("<strong>Sources disagree.</strong> " if ev.get("disagree") else "")
+    count = ev.get("independent", 0)
+    return (f'<p><span class="label">Family evidence:</span> {verdict}'
+            f"{escape_html(str(count))} independent piece(s) of our own evidence.</p><ul>{rows}</ul>")
+
+
 def render_header(report: dict) -> str:
     """Render report header with sample metadata."""
     sample_name = report.get("sample_name", "unknown")
@@ -432,12 +466,13 @@ def render_header(report: dict) -> str:
         <td><span class="label">SHA256:</span></td>
         <td colspan="3" style="font-family: monospace; font-size: 9px;">{escape_html(sha256)}</td>
     </tr><tr>
-        <td><span class="label">Family:</span></td><td>{source_badge("AI Reverse Engineering")} <strong>{escape_html(family)}</strong></td>
+        <td><span class="label">Family:</span></td><td>{source_badge(family_badge(report))} <strong>{escape_html(family)}</strong></td>
         <td><span class="label">File Type:</span></td><td>{source_badge("Triage")} {escape_html(file_type)}</td>
     </tr><tr>
         <td><span class="label">Task ID:</span></td><td>{escape_html(task_id)}</td>
         <td><span class="label">Analyzed:</span></td><td>{escape_html(started[:19] if started else 'n/a')}</td>
     </tr></table>
+    {render_family_evidence(report)}
     """
 
 

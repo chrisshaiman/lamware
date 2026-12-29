@@ -3190,6 +3190,27 @@ def missing_summary_fields(summary: dict[str, Any]) -> list[str]:
             or (t is str and not summary.get(k, "").strip())]
 
 
+def family_lines(report: dict[str, Any]) -> list[str]:
+    """The family and what it rests on, one line per source, for the summary writer.
+
+    Production only: the eval never runs the summary, and the investigating agent is
+    not sent this (#670). Rule names and model text can echo the sample, so each is
+    held to one line.
+    """
+    ev = report.get("family_evidence")
+    ev = ev if isinstance(ev, dict) else {}
+    source = one_line(str(ev.get("source") or report.get("_family_source") or "unrecorded"), 40)
+    lines = [f"- Family: {one_line(str(report.get('family', 'unknown')), 80)} [decided by: {source}]"]
+    entries = [e for e in ev.get("entries") or [] if isinstance(e, dict)]
+    if entries:
+        lines.append(f"- Family evidence ({ev.get('independent', 0)} independent piece(s) of our own evidence; "
+                     f"sources {'DISAGREE' if ev.get('disagree') else 'do not disagree'}):")
+        lines += [f"  - ({one_line(str(e.get('kind')), 10)}) {one_line(str(e.get('text')), 240)}" for e in entries[:8]]
+        lines.append("  State the family with this evidence. If sources disagree, say so. An outside label or a "
+                     "model's reading is not independent confirmation.")
+    return lines
+
+
 def run_summarize(client: anthropic.Anthropic, report: dict[str, Any], config: dict[str, Any],
                   http_client: httpx.Client | None = None,
                   openai_base: str = "", api_key: str = "") -> None:
@@ -3217,7 +3238,7 @@ def run_summarize(client: anthropic.Anthropic, report: dict[str, Any], config: d
     vol_insights = vol.get("insights", {})
 
     parts.append("## Sample Identity")
-    parts.append(f"- Family (programmatic): {report.get('family', 'unknown')} [YARA + Cape signatures]")
+    parts.extend(family_lines(report))
     parts.append(f"- Severity (programmatic): {report.get('severity', 'unknown')} [Cape malscore + behavioral analysis]")
     parts.append(f"- MITRE techniques (programmatic): {len(report.get('mitre_mapping', []))} [Cape TTPs]")
     parts.append(f"- File type: {triage.get('file_type', 'unknown')}")
