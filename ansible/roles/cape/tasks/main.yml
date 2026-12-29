@@ -63,7 +63,8 @@
 # as root at every boot (`cd /opt/CAPEv2/utils/ && ./smtp_sinkhole.sh`: cape owns
 # that tree, so it could rewrite the script and make it executable). The others
 # signal a Tor control port nothing listens on, and chown a /data tree MongoDB does
-# not use (its dbPath is /var/lib/mongodb) recursively as root. None does anything
+# not use (its dbPath is /var/lib/mongodb) recursively as root. Another downloads
+# rules every hour for a Suricata nothing uses. None does anything
 # lamware relies on; the sinkhole script was mode 0600 and never ran. Removed by
 # pattern, keeping every other line exactly; security-test check 20 then requires
 # that root's scheduled jobs run only code root owns.
@@ -93,6 +94,26 @@
     name: privoxy
     state: absent
     purge: true
+
+# Root daemons and sockets no role manages and nothing uses. Masked, not only
+# disabled, so a package upgrade or a CAPE reinstall cannot start them again.
+# uml_switch is the reason this matters: any account could write to its socket, and
+# it runs with the group that may execute the setuid-root uml_net.
+- name: Find which unused services exist
+  ansible.builtin.command: systemctl show --property=LoadState --value {{ item }}
+  loop: "{{ cape_unused_services }}"
+  register: cape_unused_services_state
+  changed_when: false
+
+- name: Stop and mask the unused services
+  ansible.builtin.systemd:
+    name: "{{ item.item }}"
+    state: stopped
+    masked: true
+  loop: "{{ cape_unused_services_state.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stdout | trim not in ['not-found', 'masked']
 
 # CAPE is installed by upstream's cape2.sh and is NOT version-pinned, so an
 # upgrade replaces these files wholesale. Both patches lived only on the host
