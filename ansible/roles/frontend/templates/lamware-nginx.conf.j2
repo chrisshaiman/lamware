@@ -53,9 +53,8 @@ server {
     # detonation host, and a public nginx + Keycloak is probed continuously,
     # which made web compromise the likeliest path onto the box.
     #
-    # Keycloak in particular is pinned at 26.1.5 with no upgrade path (26.7.2
-    # dies in its own migration, upstream keycloak#51304), so its exposure was a
-    # standing condition rather than a patchable one.
+    # Keycloak in particular could not be upgraded for four months in 2026
+    # (keycloak#51304), with a known account takeover in the version it ran.
     #
     # The port 80 block ABOVE keeps its public listener, for ACME only — certbot
     # uses webroot/HTTP-01, so Let's Encrypt must reach public_ip:80 to renew.

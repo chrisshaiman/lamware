@@ -76,9 +76,9 @@ sudo fail2ban-client set keycloak-auth unbanip <ip>
 ## Deployment facts
 
 ```
-image      quay.io/keycloak/keycloak:26.1   (pinned, roles/keycloak/defaults/main.yml)
+image      Keycloak 26.8.4, pinned by digest in roles/keycloak/defaults/main.yml
 database   postgres, db "keycloak" on 127.0.0.1:5432
-size       12 MB — 87 tables, 4 users, 2 realms (lamware, master), 15 clients, 6 credentials
+size       12 MB — 101 tables (87 before the 26.8.4 upgrade), 4 users, 2 realms (lamware, master), 15 clients, 6 credentials
 service    systemd unit "keycloak", podman container
 ```
 
@@ -186,12 +186,9 @@ curl -s -o /dev/null -w '%{http_code}\n' \
       # start the NEW image against keycloak_upgradetest, not the live database
       # only schedule the real upgrade if it starts clean
       ```
+- [ ] Rehearse with the realms stored in **both** orders: the failure above depended
+      on it (`UPDATE realm SET name=name WHERE name='<first>'` moves one to the end)
 - [ ] Fresh dump taken **and** restore-verified on the day of the upgrade
-- [ ] `keycloak.env` still sets `KEYCLOAK_ADMIN` / `KEYCLOAK_ADMIN_PASSWORD`,
-      which 26.x deprecated in favour of `KC_BOOTSTRAP_ADMIN_USERNAME` /
-      `KC_BOOTSTRAP_ADMIN_PASSWORD`. Inert here because the master realm
-      already exists, but it should move to the current names during the
-      upgrade rather than being found later
 - [ ] A second admin session already open in another browser, so a failed login
       after the upgrade is not the first time anyone notices
 - [ ] Confirm the CVE probe returns something other than a processing 400

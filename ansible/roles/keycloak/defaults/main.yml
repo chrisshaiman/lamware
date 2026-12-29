@@ -16,36 +16,23 @@ keycloak_install_dir: /opt/keycloak
 keycloak_user: keycloak
 keycloak_subid_start: 396608
 keycloak_subid_count: 65536
-# 26.1 was vulnerable to CVE-2026-18963 (CVSS 9.1, unauthenticated account
-# takeover via reset-credentials, disclosed 2026-08-18). Fixed in 26.4.15 /
-# 26.6.6 / 26.7.2 / 26.8.0 — of those only 26.7.2 is published as a pullable
-# tag on quay.io (checked; 26.1 used as the control for that check).
-#
 # Keycloak migrates its schema on startup and does NOT support downgrade, so
-# changing this tag back does not roll back an upgrade. Recovery is a database
-# restore — see docs/KEYCLOAK_RECOVERY.md, which was tested before this bump.
-# REVERTED to 26.1. 26.7.2 crash-loops on this database:
-#   ERROR: Cannot lazily initialize collection of role
-#   'org.keycloak.models.jpa.entities.RealmEntity.components'
-#   with key 9b2422b0-50f6-4dc9-979a-64d268cc953a (no session)
-# — that key is the master realm. Auth returned 502 on every endpoint.
+# changing this back does not by itself undo an upgrade. Follow
+# docs/KEYCLOAK_RECOVERY.md: dump first, and rehearse on a COPY of the database.
 #
-# Do NOT re-pin 26.7.2 without first reproducing this against a COPY of the
-# production database. The schema migration itself succeeded (87 -> 100 tables)
-# and the data survived intact, so the failure is in startup, not migration.
+# 26.8.4, upgraded from 26.1.5. 26.7.2 crash-looped on this database in August
+# (keycloak#51304: the order realms are read in; fixed in 26.7.5 and 26.8.0).
+# Rehearsed on 2026-12-29 on a copy, with the realms stored in both orders:
+# ready in 16 s, no errors, accounts, credentials, lockout and client unchanged,
+# and a login works. 26.1.5 still started on the migrated copy.
 #
-# CVE-2026-18963 is NOT unmitigated meanwhile: reset-credentials is refused
-# server-side because both realms have resetPasswordAllowed=false, verified from
-# the 26.1 source and confirmed live. See #457.
+# Password reset stays off in both realms, as it was while 26.1.5 needed that
+# against CVE-2026-18963 (#457).
 #
-# Pinned by DIGEST, not the moving minor tag `26.1` (#812): the amd64 manifest of
-# the image the host has run since the revert, Keycloak 26.1.5, built 2025-04-11
-# (index be6a8621..., which `26.1` still resolves to on 2026-10-25). A tag that
-# moves would put a new Keycloak, and a one-way schema migration, on the next
-# deploy unannounced. Changing this digest IS a Keycloak upgrade: follow
-# docs/KEYCLOAK_RECOVERY.md first.
+# Pinned by DIGEST (#812): a tag that moves would put a new Keycloak, and a one-way
+# schema migration, on the next deploy unannounced.
 keycloak_image: >-
-  quay.io/keycloak/keycloak@sha256:dc23dd938a5dc5dfaabc71e44d014928284fafff9122e0395659f1cdcf534da8
+  quay.io/keycloak/keycloak@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
 keycloak_port: 8080
 keycloak_listen_address: "127.0.0.1"
 keycloak_db_user: "keycloak"
