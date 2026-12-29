@@ -54,6 +54,23 @@
             ansible-vault edit ansible/vars/secrets.yml
       tags: [always]
 
+    # The air-gap rules, the guests' routing and the monitors all name this
+    # interface, and iptables accepts one that does not exist: the rule loads and
+    # matches nothing. The example vars say eth0; the host's is enp3s0f0. Tagged
+    # `always`, and before anything is written, because several roles use it.
+    - name: Validate management_interface is the interface that reaches the internet
+      ansible.builtin.assert:
+        that:
+          - management_interface is defined
+          - management_interface in ansible_facts.interfaces
+          - management_interface == ansible_facts.default_ipv4.interface
+        fail_msg: >-
+          management_interface is '{{ management_interface | default('unset') }}', but this
+          host's default route uses '{{ ansible_facts.default_ipv4.interface | default('none') }}'.
+          The air-gap rules would match nothing. Fix it in ansible/vars/main.yml.
+        quiet: true
+      tags: [always]
+
     # --- Deploy provenance (#151) ------------------------------------------
     #
     # Tagged `always` for exactly the reason the assert above is: a TAGGED deploy is
