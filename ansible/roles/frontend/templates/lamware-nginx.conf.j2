@@ -108,7 +108,7 @@ server {
         proxy_pass http://{{ frontend_api_upstream }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         # SSE streaming requires HTTP/1.1 to the upstream with keep-alive;
         # HTTP/1.0 (nginx default to upstream) buffers/breaks chunked streams.
@@ -125,7 +125,7 @@ server {
         proxy_pass http://{{ frontend_api_upstream }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
 
         # File upload support (100MB max matches FastAPI limit)
@@ -138,7 +138,7 @@ server {
         proxy_pass http://{{ frontend_api_upstream }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         client_max_body_size 100m;
     }
@@ -244,7 +244,7 @@ server {
         proxy_pass http://127.0.0.1:{{ keycloak_port | default(8080) }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_buffer_size 128k;
         proxy_buffers 4 256k;
@@ -270,7 +270,11 @@ server {
         proxy_pass http://127.0.0.1:{{ keycloak_port | default(8080) }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # nginx is the first hop, so the client's own X-Forwarded-For is never passed
+        # on: $proxy_add_x_forwarded_for would append to it, and Keycloak (proxy-headers
+        # xforwarded) logs the FIRST entry, which fail2ban then bans. Forging that
+        # header chose whose address got banned (2026-12-27).
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_buffer_size 128k;
         proxy_buffers 4 256k;
