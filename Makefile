@@ -126,7 +126,8 @@ all: image infra-ovh configure
 
 packer-setup:
 	@echo "==> Installing konstruktoid.hardening Ansible role..."
-	@ansible-galaxy install konstruktoid.hardening -p $(PACKER_DIR)/ansible/roles
+	@ANSIBLE_GALAXY_SERVER=https://galaxy.invalid ansible-galaxy role install \
+		-r $(ANSIBLE_DIR)/requirements.yml -p $(PACKER_DIR)/ansible/roles
 	@echo ""
 	@echo "==> Generating build password hash..."
 	@echo "    Enter a password for the Packer build user (used only during image build):"
@@ -387,8 +388,7 @@ configure:
 	@echo "==> Configuring host with Ansible..."
 	@[ -f $(ANSIBLE_DIR)/inventory/hosts ] || \
 		(echo "ERROR: ansible/inventory/hosts not found. Run make infra-ovh first." && exit 1)
-	@echo "==> Installing Ansible Galaxy requirements..."
-	@ansible-galaxy install -r $(ANSIBLE_DIR)/requirements.yml --force-with-deps
+	@$(MAKE) --no-print-directory ansible-deps
 	@echo "==> Checking controller Python requirements..."
 # Exercises the filter through ansible itself rather than checking `python3 -c
 # "import netaddr"`, because the interpreter running ansible is often not the one
@@ -489,6 +489,18 @@ _console_tags       = $(filter $(VAULT_CONSOLE_TAGS),$(_deploy_tag_list))
 DEPLOY_VAULT_ARGS   = $(if $(_console_tags),--ask-vault-pass,$(VAULT_ARGS))
 
 
+# ansible-deps — install the role and collections in requirements.yml, from GitHub at
+# the pinned commits. The Galaxy server is set to a name that cannot resolve, so an
+# entry that would fall back to galaxy.ansible.com fails instead. Used by configure
+# and CI, so both install the same thing.
+.PHONY: ansible-deps
+ansible-deps:
+	@echo "==> Installing the pinned Ansible role and collections from GitHub..."
+	@ANSIBLE_GALAXY_SERVER=https://galaxy.invalid ansible-galaxy role install \
+		-r $(ANSIBLE_DIR)/requirements.yml --force
+	@ANSIBLE_GALAXY_SERVER=https://galaxy.invalid ansible-galaxy collection install \
+		-r $(ANSIBLE_DIR)/requirements.yml --force --no-deps
+
 # collections-check — fail fast when a declared collection is not installed.
 #
 # NOTE: `ansible-galaxy collection list <name>` exits 0 whether or not the
@@ -503,7 +515,7 @@ DEPLOY_VAULT_ARGS   = $(if $(_console_tags),--ask-vault-pass,$(VAULT_ARGS))
 # does not silently install things during a deploy.
 collections-check:
 	@python3 -c "import yaml,sys; r=yaml.safe_load(open('$(ANSIBLE_DIR)/requirements.yml')); \
-		print('\n'.join(c['name'] for c in (r.get('collections') or [])))" > /tmp/.lamware-colls
+		print('\n'.join(c['name'].rsplit('/', 1)[-1].removesuffix('.git') for c in (r.get('collections') or [])))" > /tmp/.lamware-colls
 	@missing=""; \
 	while read -r c; do \
 		[ -z "$$c" ] && continue; \
@@ -513,7 +525,7 @@ collections-check:
 	rm -f /tmp/.lamware-colls; \
 	if [ -n "$$missing" ]; then \
 		echo "ERROR: missing Ansible collections:$$missing"; \
-		echo "  fix: ansible-galaxy install -r $(ANSIBLE_DIR)/requirements.yml"; \
+		echo "  fix: make ansible-deps"; \
 		exit 1; \
 	fi
 

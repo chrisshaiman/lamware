@@ -332,10 +332,10 @@ Configures the bare metal host: KVM/libvirt, CAPEv2, INetSim, WireGuard, Postgre
 the analysis pipeline, the API, and the dashboard. Secrets come from the Ansible Vault
 file created in Phase 2 — no plaintext secrets are stored in the repo.
 
-### 5a. Install Galaxy requirements
+### 5a. Install the Ansible role and collections
 
 ```bash
-ansible-galaxy install -r ansible/requirements.yml --force-with-deps
+make ansible-deps
 ```
 
 The controller also needs a Python package that no Galaxy collection can supply —

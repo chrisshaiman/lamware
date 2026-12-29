@@ -362,7 +362,7 @@ scp output/windows11-office.qcow2 sandbox:/home/ubuntu/
 
 # Configure the host and pipeline
 cd ../ansible
-ansible-galaxy install -r requirements.yml
+make -C .. ansible-deps
 pip install -r requirements-python.txt
 ansible-vault create vars/secrets.yml   # cape_api_key, anthropic_api_key, etc.
 ansible-playbook -i inventory/hosts site.yml --ask-vault-pass
