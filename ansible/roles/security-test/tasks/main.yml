@@ -160,6 +160,25 @@
     group: root
     mode: "0644"
 
+# --- check 43: secret placement ----------------------------------------------------
+
+- name: Install the secret-placement check (root only)
+  ansible.builtin.copy:
+    src: lamware-secret-placement.py
+    dest: "{{ security_test_install_dir }}/lamware-secret-placement.py"
+    owner: root
+    group: root
+    mode: "0700"
+
+# Names paths, never values: the check reads the secrets itself on the host.
+- name: Write the secret-placement spec (root only)
+  ansible.builtin.copy:
+    dest: "{{ security_test_install_dir }}/secret-placement.json"
+    content: "{{ security_test_secret_placement | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+
 - name: Deploy security smoke test script
   ansible.builtin.template:
     src: security-smoke-test.sh.j2

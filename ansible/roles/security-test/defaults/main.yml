@@ -59,3 +59,38 @@ security_test_pipeline_images:
   - localhost/screenshot-analysis:latest
   - localhost/triage:latest
   - localhost/volatility3:latest
+
+# Check 43: every secret is only in the files that need it. Each allowlist was
+# measured on the host on 2026-12-26 (no copy outside these). A new consumer of a
+# secret adds its path here. Values are never printed.
+security_test_secret_placement:
+  roots: [/opt, /etc, /usr/local, /var/lib, /home, /root, /srv]
+  prune: [/opt/CAPEv2/storage, /var/lib/containers, /home/pipeline/.local/share/containers, /var/lib/postgresql,
+          /opt/pipeline/spool, /opt/pipeline/reports, /opt/pipeline/eval-corpus/samples, /var/lib/lamware-images,
+          /var/lib/aide, /var/lib/lamware-aide, /var/lib/libvirt/images]
+  max_bytes: 2000000
+  secrets:
+    - {name: litellm.master_key, source: /opt/litellm/config.yaml, kind: "yaml:general_settings.master_key",
+       allowed: [/opt/litellm/config.yaml]}
+    - {name: litellm.anthropic_api_key, source: /opt/litellm/litellm.env, kind: "env:ANTHROPIC_API_KEY",
+       allowed: [/opt/litellm/litellm.env]}
+    - {name: litellm.db_password, source: /opt/litellm/litellm.env, kind: "urlpass:env:DATABASE_URL",
+       allowed: [/opt/litellm/litellm.env]}
+    - {name: litellm.scoped_key, source: /etc/lamware-litellm/keys.json, kind: json-values,
+       allowed: [/etc/lamware-litellm/keys.json, /opt/lamware-api/lamware-api.env, /opt/pipeline/pipeline.env,
+                 /opt/ntfy-alerts/daily-digest.py, /opt/interpret/run-*]}
+    - {name: llamacpp.api_key, source: /etc/lamware/llamacpp-api-key, kind: file,
+       allowed: [/etc/lamware/llamacpp-api-key, /opt/litellm/litellm.env]}
+    - {name: keycloak.db_password, source: /opt/keycloak/keycloak.env, kind: "env:KC_DB_PASSWORD",
+       allowed: [/opt/keycloak/keycloak.env]}
+    - {name: keycloak.bootstrap_admin_password, source: /opt/keycloak/keycloak.env, kind: "env:KEYCLOAK_ADMIN_PASSWORD",
+       allowed: [/opt/keycloak/keycloak.env]}
+    - {name: pipeline.db_password, source: /opt/pipeline/pipeline.env, kind: "env:PIPELINE_DB_PASSWORD",
+       allowed: [/opt/pipeline/pipeline.env, /opt/lamware-api/lamware-api.env, /opt/ntfy-alerts/daily-digest.py]}
+    - {name: cape.api_key, source: /opt/pipeline/pipeline.env, kind: "env:CAPE_API_KEY",
+       allowed: [/opt/pipeline/pipeline.env, /opt/CAPEv2/conf/api.conf, /opt/CAPEv2/web/siteauth.sqlite,
+                 /opt/sample-feeder/config.json]}
+    - {name: cape.db_password, source: /opt/CAPEv2/conf/cuckoo.conf, kind: "regex:connection\\s*=\\s*\\S+://[^:]+:([^@\\s]+)@",
+       allowed: [/opt/CAPEv2/conf/cuckoo.conf]}
+    - {name: anthropic_wif.signing_key, source: /etc/anthropic-wif/signing-key.pem, kind: pem,
+       allowed: [/etc/anthropic-wif/signing-key.pem]}
