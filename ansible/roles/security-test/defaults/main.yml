@@ -96,3 +96,7 @@ security_test_secret_placement:
        kind: "regex:\\[mongodb\\][^\\[]*?\\npassword\\s*=\\s*(\\S+)", allowed: [/opt/CAPEv2/conf/reporting.conf]}
     - {name: anthropic_wif.signing_key, source: /etc/anthropic-wif/signing-key.pem, kind: pem,
        allowed: [/etc/anthropic-wif/signing-key.pem]}
+
+# Check 44: the most failed logins any enabled Keycloak realm may allow before it
+# locks the account for a while. The lamware realm uses 5; Keycloak's default is 30.
+security_test_realm_max_failures: 10

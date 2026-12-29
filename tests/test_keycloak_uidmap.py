@@ -85,7 +85,7 @@ def _run42(tmp, *, uid=LO + 1000, gid=LO, groups=f"{LO}", nnp="1", cap="00000000
     j = jinja2.Environment()  # noqa: S701 - shell
     j.filters["bool"] = bool
     body = j.from_string(SMOKE).render()
-    body = body[body.index('echo "[42/43]'):body.index("# Summary + ntfy alert on failure")]
+    body = body[body.index('echo "[42/44]'):body.index("# Summary + ntfy alert on failure")]
     d = tmp / "proc" / "4242"
     d.mkdir(parents=True)
     (d / "status").write_text(f"Name:\tjava\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nGid:\t{gid}\t{gid}\t{gid}\t{gid}\n"

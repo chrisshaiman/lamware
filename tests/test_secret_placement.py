@@ -110,7 +110,7 @@ def test_the_shipped_spec_is_complete_and_names_no_values():
 
 def test_check43_runs_the_helper_and_fails_on_outside_or_blind():
     smoke = (ROLE / "templates/security-smoke-test.sh.j2").read_text()
-    body = smoke[smoke.index('echo "[43/43]'):smoke.index("# Summary + ntfy alert on failure")]
+    body = smoke[smoke.index('echo "[43/44]'):smoke.index("# Summary + ntfy alert on failure")]
     assert 'python3 -I "$SP_HELPER" "$SP_SPEC"' in body
     assert "(OUTSIDE|BLIND)" in body and "probe is blind" in body
 
@@ -127,7 +127,7 @@ def test_check43_reports_what_the_helper_found(tmp_path, helper_out, rc, want):
     env.filters["bool"] = bool
     body = env.from_string((ROLE / "templates/security-smoke-test.sh.j2").read_text()).render(
         security_test_install_dir=str(tmp_path))
-    body = body[body.index('echo "[43/43]'):body.index("# Summary + ntfy alert on failure")]
+    body = body[body.index('echo "[43/44]'):body.index("# Summary + ntfy alert on failure")]
     (tmp_path / "secret-placement.json").write_text("{}")
     (tmp_path / "lamware-secret-placement.py").write_text(
         f"import sys\nsys.stdout.write({helper_out!r})\nsys.exit({rc})\n")
