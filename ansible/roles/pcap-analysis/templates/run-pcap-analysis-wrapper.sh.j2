@@ -4,6 +4,7 @@
 # Runs Zeek + Suricata against a PCAP file inside a Podman container.
 #
 # Usage: run-pcap-analysis <pcap_path> [output_dir]
+#        run-pcap-analysis --check-rules <rules_dir>   (do these rules load?)
 #
 # Author: Christopher Shaiman
 # License: Apache 2.0
@@ -14,6 +15,26 @@ set -euo pipefail
 if [ $# -lt 1 ]; then
     echo "Usage: run-pcap-analysis <pcap_path> [output_dir]" >&2
     exit 1
+fi
+
+RULES_DIR="{{ pcap_analysis_install_dir }}/rules"
+
+if [ "$1" = "--check-rules" ]; then
+    exec {{ image_store_lib_dir | default('/usr/local/lib/lamware') }}/lamware-podman run --rm \
+        --network=none \
+        --read-only \
+        --cap-drop=ALL \
+        --security-opt=no-new-privileges \
+        --memory={{ pcap_analysis_container_memory }} \
+        --cpus={{ pcap_analysis_container_cpus }} \
+        --timeout={{ pcap_analysis_container_timeout }} \
+        --tmpfs /tmp:size=500m \
+        --tmpfs /nonexistent:size=10m \
+        --tmpfs /var/log/suricata:size=50m \
+        --tmpfs /var/run/suricata:size=10m \
+        --user 65534:65534 \
+        -v "$(realpath "${2:-$RULES_DIR}"):/rules:ro" \
+        localhost/pcap-analysis:latest --check-rules
 fi
 
 PCAP_PATH="$(realpath "$1")"
@@ -70,6 +91,7 @@ chmod -R a+rX "$JOB_DIR/pcap"
     --tmpfs /var/log/suricata:size=50m \
     --tmpfs /var/run/suricata:size=10m \
     --user "$CONTAINER_UID:$CONTAINER_GID" \
+    -v "$RULES_DIR:/rules:ro" \
     -v "$JOB_DIR/pcap:/pcap:ro" \
     -v "$JOB_DIR/out:/output:rw" \
     localhost/pcap-analysis:latest \

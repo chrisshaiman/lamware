@@ -3330,7 +3330,9 @@ def run_summarize(client: anthropic.Anthropic, report: dict[str, Any], config: d
     zeek_summary = zeek.get("summary", {})
     suricata_alerts = suricata.get("alerts", [])
 
-    if zeek_summary or suricata_alerts:
+    suricata_error = suricata.get("error")
+
+    if zeek_summary or suricata_alerts or suricata_error:
         parts.append("## Network Traffic Analysis (PCAP)")
         if zeek_summary:
             parts.append(f"Zeek analysis: {zeek_summary.get('total_connections', 0)} connections, "
@@ -3348,6 +3350,9 @@ def run_summarize(client: anthropic.Anthropic, report: dict[str, Any], config: d
             for a in suricata_alerts[:8]:
                 parts.append(f"  - [{a.get('severity', '?')}] {a.get('signature', '?')} "
                            f"({a.get('src_ip', '?')} → {a.get('dst_ip', '?')}:{a.get('dst_port', '?')})")
+        if suricata_error:
+            parts.append(f"\nIDS detection did NOT work on this run: {str(suricata_error)[:200]}. "
+                         "Missing alerts say nothing about the sample. [Suricata]")
         parts.append("")
 
     # --- Anomalous behaviors from Volatility ---
