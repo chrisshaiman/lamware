@@ -310,6 +310,28 @@
     value: "{{ cape_result_ip }}"
     mode: "0640"
 
+# MongoDB requires a login (roles/mongodb, 2026-12-27). CAPE's two clients
+# (dev_utils/mongodb.py and utils/admin.py) read these three options from
+# [mongodb]; the account may use only CAPE's results database. reporting.conf is
+# cape:cape 0600 and is the only file allowed to hold this password (check 43).
+- name: Give CAPE its MongoDB login in reporting.conf
+  community.general.ini_file:
+    path: "{{ cape_install_dir }}/conf/reporting.conf"
+    section: mongodb
+    option: "{{ item.option }}"
+    value: "{{ item.value }}"
+    owner: "{{ cape_user }}"
+    group: "{{ cape_user }}"
+    mode: "0600"
+  loop:
+    - {option: username, value: "{{ mongodb_cape_user | default('cape') }}"}
+    - {option: password, value: "{{ cape_mongodb_password }}"}
+    - {option: authsource, value: "{{ mongodb_cape_db | default('cuckoo') }}"}
+  loop_control:
+    label: "{{ item.option }}"
+  no_log: true
+  notify: Restart Cape services
+
 # Cape's processing step resolves every domain a sample queried, from THIS host,
 # and writes the answer into `domains[].ip` (network.py:554 ->
 # _dns_gethostbyname -> resolve()). An operator watching authoritative DNS for

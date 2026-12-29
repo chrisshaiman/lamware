@@ -92,5 +92,7 @@ security_test_secret_placement:
                  /opt/sample-feeder/config.json]}
     - {name: cape.db_password, source: /opt/CAPEv2/conf/cuckoo.conf, kind: "regex:connection\\s*=\\s*\\S+://[^:]+:([^@\\s]+)@",
        allowed: [/opt/CAPEv2/conf/cuckoo.conf]}
+    - {name: cape.mongodb_password, source: /opt/CAPEv2/conf/reporting.conf,
+       kind: "regex:\\[mongodb\\][^\\[]*?\\npassword\\s*=\\s*(\\S+)", allowed: [/opt/CAPEv2/conf/reporting.conf]}
     - {name: anthropic_wif.signing_key, source: /etc/anthropic-wif/signing-key.pem, kind: pem,
        allowed: [/etc/anthropic-wif/signing-key.pem]}

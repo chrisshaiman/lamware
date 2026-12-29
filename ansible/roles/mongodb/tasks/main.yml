@@ -53,18 +53,47 @@
 # CLAUDE.md §5: a database change states its way back before it happens. A
 # patch release within 8.0 keeps FCV 8.0, so the way back is the previous pin
 # and a redeploy; this archive is the backstop if the data ever moved anyway.
+# Authentication is on (below), so the dump logs in as the administrator. The
+# password goes in a root-only tools config file, not on mongodump's command line.
 - name: Dump the cuckoo database before a version change
-  ansible.builtin.shell:
-    cmd: >
-      set -o pipefail;
-      mkdir -p {{ mongodb_rollback_dir }} && chmod 700 {{ mongodb_rollback_dir }} &&
-      mongodump --quiet --gzip --db cuckoo
-      --archive={{ mongodb_rollback_dir }}/cuckoo-{{ mongodb_installed.stdout | default('unknown') }}-{{ ansible_date_time.date }}.archive.gz
-    executable: /bin/bash
-    creates: "{{ mongodb_rollback_dir }}/cuckoo-{{ mongodb_installed.stdout | default('unknown') }}-{{ ansible_date_time.date }}.archive.gz"
   when:
     - mongodb_installed.rc == 0
     - mongodb_installed.stdout != mongodb_version
+  block:
+    - name: Create the rollback directory (root only)
+      ansible.builtin.file:
+        path: "{{ mongodb_rollback_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Write mongodump's login (root only, removed after)
+      ansible.builtin.copy:
+        dest: "{{ mongodb_rollback_dir }}/.dump-login.yaml"
+        content: "password: {{ mongodb_admin_password | to_json }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Dump the cuckoo database
+      ansible.builtin.command:
+        argv:
+          - mongodump
+          - --quiet
+          - --gzip
+          - --db={{ mongodb_cape_db }}
+          - --username={{ mongodb_admin_user }}
+          - --authenticationDatabase=admin
+          - --config={{ mongodb_rollback_dir }}/.dump-login.yaml
+          - --archive={{ mongodb_rollback_dir }}/cuckoo-{{ mongodb_installed.stdout | default('unknown') }}-{{ ansible_date_time.date }}.archive.gz
+        creates: "{{ mongodb_rollback_dir }}/cuckoo-{{ mongodb_installed.stdout | default('unknown') }}-{{ ansible_date_time.date }}.archive.gz"
+  always:
+    - name: Remove mongodump's login
+      ansible.builtin.file:
+        path: "{{ mongodb_rollback_dir }}/.dump-login.yaml"
+        state: absent
 
 - name: Install MongoDB at the pinned version
   ansible.builtin.apt:
@@ -129,3 +158,108 @@
   delay: 3
   until: mongodb_running.rc == 0
   failed_when: mongodb_running.rc != 0 or mongodb_running.stdout | trim != mongodb_version
+
+# ---------------------------------------------------------------------------
+# Authentication (2026-12-27)
+# ---------------------------------------------------------------------------
+# mongod is on loopback, which every local account and every host-network
+# container can reach. The accounts are made to match the vault FIRST, while the
+# running server still accepts them (no users and no auth, or an administrator
+# login once auth is on), and only then is --auth turned on. So a deploy never
+# leaves the server requiring a login that does not exist.
+- name: Install the account script (root only)
+  ansible.builtin.copy:
+    src: lamware-mongodb-users.js
+    dest: /usr/local/lib/lamware-mongodb-users.js
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Make MongoDB's accounts match the vault
+  ansible.builtin.command:
+    argv: [mongosh, --quiet, "mongodb://127.0.0.1:27017/?directConnection=true", /usr/local/lib/lamware-mongodb-users.js]
+  environment:
+    MDB_ADMIN_USER: "{{ mongodb_admin_user }}"
+    MDB_ADMIN_PW: "{{ mongodb_admin_password }}"
+    MDB_CAPE_USER: "{{ mongodb_cape_user }}"
+    MDB_CAPE_PW: "{{ cape_mongodb_password }}"
+    MDB_CAPE_DB: "{{ mongodb_cape_db }}"
+    MDB_CAPE_ROLES: "{{ mongodb_cape_roles | join(',') }}"
+  register: mongodb_accounts
+  changed_when: mongodb_accounts.stdout is search('^(created|updated) ', multiline=True)
+  failed_when: mongodb_accounts.rc != 0 or mongodb_accounts.stdout is search('FATAL')
+  no_log: true
+
+# no_log above hides the module arguments (the passwords); the script's own output
+# names accounts only, so it is shown here.
+- name: Report the account changes
+  ansible.builtin.debug:
+    msg: "{{ mongodb_accounts.stdout_lines }}"
+
+# CAPE's unit runs mongod with no config file, so the flag goes on the command
+# line. This copies CAPE's ExecStart and adds --auth and an explicit loopback bind;
+# a CAPE upgrade that changes its ExecStart has to be carried over here.
+- name: Require authentication (mongod --auth)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/mongodb.service.d/auth.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (roles/mongodb): require a login. See tasks/main.yml.
+      [Service]
+      ExecStart=
+      ExecStart=/usr/bin/numactl --interleave=all /usr/bin/mongod --setParameter "tcmallocReleaseRate=5.0" --auth --bind_ip 127.0.0.1
+  notify: Reload systemd and restart MongoDB
+
+- name: Flush handlers so authentication is on before it is checked
+  ansible.builtin.meta: flush_handlers
+
+# Checked from outside, as a client would see it, not from the unit file.
+- name: An unauthenticated client is refused
+  ansible.builtin.command:
+    argv: [mongosh, --quiet, "mongodb://127.0.0.1:27017/?directConnection=true", --eval,
+           "const r = db.adminCommand({listDatabases: 1, nameOnly: true}); print(r.ok === 1 ? 'OPEN' : 'REFUSED')"]
+  register: mongodb_anon
+  changed_when: false
+  failed_when: false
+  retries: 10
+  delay: 3
+  until: (mongodb_anon.stdout ~ mongodb_anon.stderr) is search('OPEN|REFUSED|Unauthorized|requires authentication')
+
+- name: Fail if MongoDB answers without a login
+  ansible.builtin.assert:
+    that:
+      - mongodb_anon.stdout is not search('OPEN')
+      - (mongodb_anon.stdout ~ mongodb_anon.stderr) is search('REFUSED|Unauthorized|requires authentication')
+    fail_msg: "MongoDB listed its databases to an unauthenticated client: {{ mongodb_anon.stdout | default('') }} {{ mongodb_anon.stderr | default('') }}"
+    quiet: true
+
+- name: CAPE's account logs in to its own database, and to nothing else
+  ansible.builtin.command:
+    argv:
+      - mongosh
+      - --quiet
+      - "mongodb://127.0.0.1:27017/?directConnection=true"
+      - --eval
+      - >-
+        const c = db.getSiblingDB(process.env.MDB_CAPE_DB);
+        if (c.auth(process.env.MDB_CAPE_USER, process.env.MDB_CAPE_PW).ok !== 1) { print('NOLOGIN'); quit(1); }
+        print('collections=' + c.getCollectionNames().length);
+        try { db.getSiblingDB('admin').getCollection('system.users').countDocuments({}); print('OTHER-OPEN'); }
+        catch (e) { print('OTHER-REFUSED'); }
+  environment:
+    MDB_CAPE_USER: "{{ mongodb_cape_user }}"
+    MDB_CAPE_PW: "{{ cape_mongodb_password }}"
+    MDB_CAPE_DB: "{{ mongodb_cape_db }}"
+  register: mongodb_cape_login
+  changed_when: false
+  failed_when: >-
+    mongodb_cape_login.rc != 0
+    or mongodb_cape_login.stdout is not search('collections=[1-9]')
+    or mongodb_cape_login.stdout is not search('OTHER-REFUSED')
+  no_log: true
+
+- name: Report CAPE's login check
+  ansible.builtin.debug:
+    msg: "{{ mongodb_cape_login.stdout_lines }}"
