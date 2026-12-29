@@ -15,7 +15,7 @@
 #   - Packer >= 1.10: packer --version
 #   - QEMU: apt-get install qemu-system-x86
 #   - Ansible: pip install ansible
-#   - ansible-galaxy install konstruktoid.hardening -p packer/ansible/roles
+#   - make packer-setup
 #
 # One-time setup (SSH password for build):
 #   1. Generate a hash: openssl passwd -6 YOUR_CHOSEN_PASSWORD
@@ -224,7 +224,7 @@ build {
 
   # 6. Apply konstruktoid hardening (CIS-aligned baseline)
   # Runs last so all packages are in place before the system is locked down.
-  # Prereq: ansible-galaxy install konstruktoid.hardening -p packer/ansible/roles
+  # Prereq: make packer-setup
   provisioner "ansible" {
     playbook_file = "${path.root}/ansible/hardening.yml"
 

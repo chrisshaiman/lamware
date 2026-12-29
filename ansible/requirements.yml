@@ -1,28 +1,42 @@
 ---
-# ansible/requirements.yml — Galaxy role and collection dependencies
+# ansible/requirements.yml — Ansible role and collection dependencies
 # Install before running the playbook:
-#   ansible-galaxy install -r ansible/requirements.yml
+#   make ansible-deps
 # (handled automatically by: make configure)
+#
+# From GitHub at a full commit id, never from galaxy.ansible.com. These run as root
+# on the host, and a commit id names the content: a tag can be moved and a Galaxy
+# release replaced (Galaxy went offline for a security incident on 2026-12-26). On
+# that day each commit was compared with the installed copy: every file identical.
+#
+# To update one: read the diff between the two commits on GitHub, then change the
+# commit and its version comment together. None of these depends on another
+# collection, and ansible-deps installs with --no-deps, so a new dependency has to
+# be added here by hand.
 
 roles:
   - name: konstruktoid.hardening
     src: https://github.com/konstruktoid/ansible-role-hardening
-    version: v4.4.1
+    version: be11b2de65f2a2e47923c5ba7e1576a11f11027b  # v4.4.1
 
 collections:
   # ini_file module (used by cape role for conf edits)
-  - name: community.general
-    version: "12.5.0"
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: a5d830bbf4c9727d1a315049f85fff10a1953d73  # 12.5.0
   # PostgreSQL modules (used by postgres role for DB/user management)
-  - name: community.postgresql
-    version: ">=3.0.0"
+  - name: https://github.com/ansible-collections/community.postgresql.git
+    type: git
+    version: 015b88136d4ec5490ce91515b5def8b1f272afa3  # 4.2.0
   # sysctl module (kvm, networking, podman roles) and mount (pipeline role)
-  - name: ansible.posix
-    version: ">=1.5.4"
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: e98d9a0756458be1ac710988498000973889075c  # 2.2.2
   # ipaddr filter (cape, frontend, api roles) — splits the host out of
   # wireguard_address. Needs the netaddr Python package on the controller.
-  - name: ansible.utils
-    version: ">=2.5.0"
+  - name: https://github.com/ansible-collections/ansible.utils.git
+    type: git
+    version: af29e0a7287d212c0a7fda32a850fcb23b55adfb  # 6.0.3
   # openssh_keypair, used by konstruktoid.hardening's sshconfig.yml. NOTHING in
   # this repo imports it — it is a transitive dependency of the pinned role, and
   # the role does not declare its own collection requirements, so nobody
@@ -32,5 +46,6 @@ collections:
   # surfaced on a second workstation: `ansible` (the bundle) ships
   # community.crypto, `ansible-core` does not, and this machine has core 2.21.2.
   # On the original laptop the dependency was satisfied by accident.
-  - name: community.crypto
-    version: ">=2.20.0"
+  - name: https://github.com/ansible-collections/community.crypto.git
+    type: git
+    version: 15c73c6b721fb577184c44b233bf565a8dd718f1  # 3.3.0

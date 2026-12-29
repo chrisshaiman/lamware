@@ -4,3 +4,7 @@
 skip_list:
   # mount remount has no Ansible module equivalent
   - command-instead-of-module
+
+# Without this ansible-lint installs requirements itself, from galaxy.ansible.com.
+# `make ansible-deps` installs them, pinned, from GitHub.
+offline: true

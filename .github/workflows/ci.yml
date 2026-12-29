@@ -123,9 +123,10 @@ jobs:
       - name: Install ansible-lint and dependencies
         run: |
           pip install ansible-lint
-          # requirements.yml is the single source of truth for Galaxy deps —
-          # do not add collections here, add them there.
-          ansible-galaxy install -r ansible/requirements.yml
+          # requirements.yml is the single source of truth for Ansible deps —
+          # do not add collections here, add them there. Installs from GitHub at
+          # pinned commits; galaxy.ansible.com is never contacted.
+          make ansible-deps
 
       - name: Run ansible-lint
         run: ansible-lint ansible/site.yml

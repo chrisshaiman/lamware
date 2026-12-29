@@ -24,7 +24,15 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 REQ = yaml.safe_load((ROOT / "ansible" / "requirements.yml").read_text(encoding="utf-8"))
-DECLARED = {c["name"] for c in REQ.get("collections", [])}
+
+
+def _fqcn(entry: dict) -> str:
+    """`https://github.com/ansible-collections/community.general.git` -> community.general"""
+    return entry["name"].rsplit("/", 1)[-1].removesuffix(".git")
+
+
+DECLARED = {_fqcn(c) for c in REQ.get("collections", [])}
+COMMIT = re.compile(r"[0-9a-f]{40}")
 
 # Shipped inside ansible-core; never needs declaring.
 BUILTIN = {"ansible.builtin", "ansible.legacy"}
@@ -68,11 +76,29 @@ def test_the_hardening_roles_transitive_dependency_is_declared():
 
 
 @pytest.mark.parametrize("name", sorted(DECLARED))
-def test_every_declared_collection_is_pinned(name):
-    """An unpinned collection is the same floating-input defect as the Packer
-    version (#520) and the dotnet sdk:10.0 tag (#514)."""
-    entry = next(c for c in REQ["collections"] if c["name"] == name)
-    assert entry.get("version"), f"{name} has no version constraint"
+def test_every_declared_collection_is_a_github_commit(name):
+    """They run as root on the host. A version range took whatever was newest, a tag
+    can be moved, and Galaxy itself was taken offline for a security incident on
+    2026-12-26. A full commit id names the content."""
+    entry = next(c for c in REQ["collections"] if _fqcn(c) == name)
+    assert entry.get("type") == "git", f"{name} would come from galaxy.ansible.com"
+    assert entry["name"].startswith("https://github.com/ansible-collections/"), entry["name"]
+    assert COMMIT.fullmatch(str(entry.get("version"))), f"{name} is not pinned to a commit"
+
+
+def test_nothing_installs_ansible_content_any_other_way():
+    """Every install goes through requirements.yml, with the Galaxy server disabled."""
+    text = "\n".join((ROOT / f).read_text() for f in ("Makefile", ".github/workflows/ci.yml"))
+    joined = text.replace("\\\n", " ")
+    runs = [ln.strip() for ln in joined.splitlines()
+            if re.search(r"ansible-galaxy\s+(role |collection )?install", ln)
+            and not ln.lstrip().startswith("#")]
+    assert len(runs) >= 3, runs
+    for ln in runs:
+        assert "ANSIBLE_GALAXY_SERVER=https://galaxy.invalid" in ln and "requirements.yml" in ln, ln
+        assert "collection install" not in ln or "--no-deps" in ln, ln
+    lint = yaml.safe_load((ROOT / ".ansible-lint").read_text())
+    assert lint["offline"] is True, "ansible-lint would install requirements from Galaxy itself"
 
 
 def test_the_pinned_role_is_version_locked():
@@ -81,7 +107,8 @@ def test_the_pinned_role_is_version_locked():
     roles = REQ.get("roles", [])
     assert roles, "no roles declared"
     for r in roles:
-        assert r.get("version"), f"{r['name']} is not pinned to a version"
+        assert r["src"].startswith("https://github.com/"), r
+        assert COMMIT.fullmatch(str(r.get("version"))), f"{r['name']} is not pinned to a commit"
 
 
 @pytest.mark.parametrize("text, found", [
