@@ -9,10 +9,9 @@ that also detonates live malware. Of the two directions that colocation exposes
 compromise is far the likelier, because a public nginx with Keycloak auth is
 probed continuously while a hypervisor escape is a sub-1% scenario.
 
-Keycloak sharpens it: it is pinned at 26.1.5 with no upgrade path, because
-26.7.2 fails its own migration on an open upstream defect (keycloak#51304,
-reproduced against a copy of production in #457). An internet-facing service
-that cannot be upgraded is a standing condition, not a patchable one.
+Keycloak sharpened it: for four months in 2026 it could not be upgraded off
+26.1.5, because of an upstream defect (keycloak#51304, reproduced against a copy
+of production in #457), while that version had a known account takeover.
 
 Port 80 MUST stay publicly bound. certbot renews by webroot/HTTP-01, so
 Let's Encrypt has to reach the public address on 80 or the certificate expires

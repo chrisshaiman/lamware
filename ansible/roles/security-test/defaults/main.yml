@@ -83,7 +83,7 @@ security_test_secret_placement:
        allowed: [/etc/lamware/llamacpp-api-key, /opt/litellm/litellm.env]}
     - {name: keycloak.db_password, source: /opt/keycloak/keycloak.env, kind: "env:KC_DB_PASSWORD",
        allowed: [/opt/keycloak/keycloak.env]}
-    - {name: keycloak.bootstrap_admin_password, source: /opt/keycloak/keycloak.env, kind: "env:KEYCLOAK_ADMIN_PASSWORD",
+    - {name: keycloak.bootstrap_admin_password, source: /opt/keycloak/keycloak.env, kind: "env:KC_BOOTSTRAP_ADMIN_PASSWORD",
        allowed: [/opt/keycloak/keycloak.env]}
     - {name: pipeline.db_password, source: /opt/pipeline/pipeline.env, kind: "env:PIPELINE_DB_PASSWORD",
        allowed: [/opt/pipeline/pipeline.env, /opt/lamware-api/lamware-api.env, /opt/ntfy-alerts/daily-digest.py]}
