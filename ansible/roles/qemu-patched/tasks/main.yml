@@ -266,6 +266,15 @@
   # had been clobbered -- so it would have copied stock 8.2.2 here.
   when: qemu_usrbin_origin.stdout | default('') in ['NOT_PACKAGED', 'MODIFIED']
 
+# The guests' emulator is built from pinned upstream source, over the preserved one.
+# After the preserve step (it would undo this), before the install to /usr/bin below.
+- name: Build the emulator the guests run (ADR-043)
+  ansible.builtin.include_tasks:
+    file: build.yml
+    apply:
+      tags: [qemu-patched]
+  tags: [qemu-patched]
+
 # -------------------------------------------------------------------------
 # Restore libvirt packages — kvm-qemu.sh and cape2.sh remove/replace system
 # QEMU and libvirt packages. Reinstall what we need for virsh and libvirtd.
@@ -396,6 +405,21 @@
     enabled: true
     daemon_reload: true
 
+# CAPE keeps one libvirt connection open. After the restart above it is dead, and at
+# the next detonation CAPE takes that for a dead GUEST: it drops `clean` from its
+# list and runs the sample on `office` (2026-12-27 and 2026-12-31).
+- name: Read whether CAPE is running
+  ansible.builtin.command: systemctl is-active cape
+  register: qemu_patched_cape_state
+  changed_when: false
+  failed_when: false
+
+- name: Reconnect CAPE to the restarted libvirtd
+  ansible.builtin.systemd:
+    name: cape
+    state: restarted
+  when: qemu_patched_cape_state.stdout == 'active'
+
 # ---------------------------------------------------------------------------
 # Post-deploy assertion: the emulator must run what the domains actually ask for
 # ---------------------------------------------------------------------------
@@ -463,6 +487,40 @@
   # to verify against. Say so rather than passing quietly — a check that cannot run
   # must not look like a check that passed.
   when: qemu_required_machines.stdout_lines | length > 0
+
+# Supporting the machine type is not enough: libvirt also compares the processor with
+# the saved guest's, and 10.0.17 passed every test that started it directly while
+# libvirt refused `clean` (2026-12-31). So a new emulator has to start each saved
+# guest the way CAPE does. No sample is involved, and the guest is off again at once.
+- name: Start each saved guest with the new emulator, as CAPE does
+  ansible.builtin.shell: |
+    set -uo pipefail
+    failed=0
+    for d in $(virsh list --all --name); do
+      virsh snapshot-info "$d" "$d" >/dev/null 2>&1 || { echo "$d: no snapshot of that name, skipped"; continue; }
+      if out=$(virsh snapshot-revert "$d" "$d" 2>&1) && [ "$(virsh domstate "$d" | head -n 1)" = running ]; then
+        echo "$d: started"
+      else
+        echo "$d: DID NOT START: $out"; failed=1
+      fi
+      virsh destroy "$d" >/dev/null 2>&1
+    done
+    exit $failed
+  args:
+    executable: /bin/bash
+  register: qemu_patched_starts
+  changed_when: false
+  failed_when: false
+  when: qemu_patched_build is defined and qemu_patched_build is changed
+
+- name: Fail if a saved guest does not start
+  ansible.builtin.assert:
+    that: qemu_patched_starts.rc == 0
+    fail_msg: >-
+      {{ qemu_patched_starts.stdout }} -- detonations would fail or move to another
+      guest. Go back with docs/RUNBOOK_QEMU.md.
+    success_msg: "{{ qemu_patched_starts.stdout_lines | default([]) | join('; ') }}"
+  when: qemu_patched_starts is not skipped
 
 - name: Report when the emulator check could not run
   ansible.builtin.debug:

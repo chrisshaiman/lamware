@@ -61,6 +61,7 @@ these describe an AWS data plane that no longer exists.
 | [037](#adr-037-litellms-per-call-cost-is-the-price-of-record-the-rate-tables-become-a-fallback) | LiteLLM's per-call cost is the price of record; the rate tables become a fallback | Proposed |
 | [038](#adr-038-the-operator-chooses-the-models-the-suite-enables-providers-and-records-where-the-data-went) | The operator chooses the models; the suite enables providers and records where the data went | Accepted |
 | [040](#adr-040-keycloak-runs-in-its-own-user-namespace-launched-by-roots-podman) | Keycloak runs in its own user namespace, launched by root's podman | Accepted |
+| [043](#adr-043-the-guests-emulator-is-built-from-a-pinned-upstream-stable-release) | The guests' emulator is built from a pinned upstream stable release | Accepted |
 
 ### Historical — describe infrastructure that is no longer deployed
 
@@ -2516,3 +2517,31 @@ Keycloak is the authentication boundary and reachable from the internet through 
 - **The theme mount** (`root:root 755`) is read through the mapping as world-readable files; it was side-tested.
 - **Root still launches the container,** and operator `podman exec` into it should use `--user 0` or a pipe for stdio (see the `/dev/null` incident).
 - **A mapped container needs `--interactive`.** Without it, conmon gives the container `/dev/null` as stdin and crun chowns that device to the mapped user. The first deploy left the host's `/dev/null` owned by Keycloak's uid (check 17 caught it). With `--interactive`, stdin is a pipe from podman, and `/dev/null` stays root's. Reproduced each way with a throwaway container under this mapping, as a shell command and as a systemd unit; a long-running Keycloak with `--interactive` stays up after its stdin closes.
+
+## ADR-043: The guests' emulator is built from a pinned upstream stable release
+
+**Status:** Accepted (2026-12-30). (041 and 042 are reserved for drafts.)
+**Refs:** ADR-012 (hardware names), ADR-023 (hermetic inputs), ADR-027 (libvirt access), #308, `docs/RUNBOOK_QEMU.md`.
+
+### Context
+
+The emulator is the wall between a sample and the host. Ours was whatever CAPE's `kvm-qemu.sh` built once: QEMU 9.2.2. Nothing watched it. It is outside `dpkg`, so no package update reaches it, and a scanner does not see it. Its series got its last release in May 2025, while memory-safety fixes for the emulated USB controller and VGA adapter, which our guests have, went into later series.
+
+### Decision
+
+- **Build it ourselves, from an upstream commit pinned by checksum,** on a stable series that still gets fixes. The commit is checked against the maintainer's signed tag when it is pinned.
+- **Build only what the guests use.** No software CPU, vhost, virtfs, Xen, SPICE, slirp or GTK.
+- **Build without trust in the build:** a throwaway account, no network, no capabilities, no view of our data. Root only copies the result.
+- **Keep the hardware names the saved guests have,** and fail the build when a name can no longer be replaced.
+- **Prove a new version against copies of both saved guests** before it is deployed, by looking at the screen and not only at the run state.
+
+### Alternatives
+
+- **Ubuntu's `qemu-system-x86`:** gets security updates, but shows QEMU's own names to the guest, and does not have the machine type the saved guests use.
+- **CAPE's current script (11.2.0):** a larger jump, with new identity changes that need new snapshots. It also runs as root, replaces system packages, and installs what it downloads without stopping on a bad signature.
+
+### Consequences
+
+- Updating is a deliberate change to one version, one commit and one checksum, and somebody has to notice that there is a new release. A software inventory is planned to do that.
+- Identity changes, such as the PCI vendor id, need new snapshots. The old emulator did not have that one, and QEMU refuses to load a snapshot whose devices changed identity.
+- `kvm-qemu.sh` still runs on a new host, for the firmware files, and this build replaces its emulator.
