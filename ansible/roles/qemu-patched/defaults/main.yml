@@ -25,3 +25,25 @@ qemu_patched_preserved_path: /usr/local/bin/qemu-system-x86_64
 # deploy also asserts cape's copy still matches, so a change is seen at once.
 # After a CAPE upgrade: diff the new upstream script, then update this.
 qemu_patched_kvm_qemu_sha256: "58471fc786882cee99d3dbcda466e23db34abcf221815069c915d107d2557e0c"
+
+# --- The emulator the guests run (ADR-043) -------------------------------------
+# Built from a pinned upstream commit, over the one kvm-qemu.sh leaves. 9.2.2 stopped
+# getting fixes in May 2025, and malware is what our guests run, so this follows a
+# stable series that still does. When upstream releases a new 10.0.x: verify the
+# signed tag, compare the archive with it, change the version, commit and checksum
+# together, and test both snapshots (docs/RUNBOOK_QEMU.md) before deploying.
+qemu_patched_version: "10.0.17"
+# v10.0.17, tag signed by the stable maintainer (Michael Tokarev, key
+# 64AA2AB531D56903366BFEF982AA4A243B1E9478); archive compared with it: no difference.
+qemu_patched_commit: f6702dfd535b00130015ecef6995c40b71e474ab
+# The revision qemu's subprojects/keycodemapdb.wrap names.
+qemu_patched_keycodemap_commit: f5772a62ec52591ff6870b7e8ef32482371f22c6
+qemu_patched_sources:
+  - name: qemu.tar
+    url: "https://gitlab.com/qemu-project/qemu/-/archive/{{ qemu_patched_commit }}/qemu-{{ qemu_patched_commit }}.tar"
+    sha256: fa932f15f70bb4a265ab45d75c751815d767bac6fc16233532d6e685c1afef75
+  - name: keycodemapdb.tar
+    url: "https://gitlab.com/qemu-project/keycodemapdb/-/archive/{{ qemu_patched_keycodemap_commit }}/keycodemapdb.tar"
+    sha256: 48ea00f241ce8143984a1ae0daab9ea208b9c1e38352e8093b012d9d2f126a25
+qemu_patched_build_dir: /var/lib/lamware-qemu
+qemu_patched_fetch_user: lamware-fetch

@@ -1,0 +1,182 @@
+---
+# =============================================================================
+# roles/qemu-patched/tasks/build.yml -- the guests' emulator, from pinned source
+#
+# Runs after main.yml has preserved what kvm-qemu.sh built, because that step copies
+# /usr/bin's emulator over the preserved one: run before it, this build would be
+# replaced by the old one. The install at the end of main.yml then copies the
+# preserved emulator, now this build, to /usr/bin for the snapshots that name it.
+#
+# A record beside the inputs says which recipe produced the installed binary, so a
+# replaced binary or a changed recipe both trigger a rebuild (#308).
+# =============================================================================
+
+- name: Create the emulator build directory
+  ansible.builtin.file:
+    path: "{{ qemu_patched_build_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the build recipe
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ qemu_patched_build_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [build-qemu.sh, patch-qemu.py]
+  register: qemu_patched_recipe
+
+- name: Read the emulator that is installed
+  ansible.builtin.stat:
+    path: "{{ qemu_patched_preserved_path }}"
+    checksum_algorithm: sha256
+    follow: false
+  register: qemu_patched_installed
+
+- name: Read the record of the last build
+  ansible.builtin.command: "cat {{ qemu_patched_build_dir }}/installed"
+  register: qemu_patched_record
+  changed_when: false
+  failed_when: false
+
+- name: Work out what should be installed
+  ansible.builtin.set_fact:
+    qemu_patched_recipe_id: >-
+      {{ (qemu_patched_sources | map(attribute='sha256') | list
+          + qemu_patched_recipe.results | map(attribute='checksum') | list
+          + [cape_hw_brand, cape_hw_bios_vendor]) | join(' ') | hash('sha256') }}
+
+- name: Build the emulator when the installed one is not this recipe's
+  when: >-
+    not qemu_patched_installed.stat.exists
+    or qemu_patched_record.stdout | default('')
+       != qemu_patched_recipe_id ~ ' ' ~ (qemu_patched_installed.stat.checksum | default(''))
+  block:
+    - name: Install what the build needs
+      ansible.builtin.apt:
+        name: [gcc, ninja-build, pkgconf, flex, bison, python3-venv, libaio-dev, libattr1-dev, libcap-ng-dev,
+               libglib2.0-dev, libgnutls28-dev, libjpeg-dev, libnuma-dev, libpixman-1-dev, libpng-dev,
+               libsasl2-dev, libseccomp-dev]
+        state: present
+
+    # Downloaded through a pipe by the account that may reach the network, so it never
+    # holds a file root reads. The checksum decides; GitLab's archive of a commit is
+    # plain `git archive`, compared with the signed tag when it was pinned.
+    - name: Fetch the pinned source
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cd /
+        f={{ (qemu_patched_build_dir ~ '/' ~ item.name) | quote }}
+        # root's umask here is 077, and the build's account has to read these.
+        umask 022
+        if [ -f "$f" ] && [ "$(sha256sum "$f" | cut -c1-64)" = {{ item.sha256 }} ]; then
+            chmod 0644 "$f"; echo present; exit 0
+        fi
+        runuser -u {{ qemu_patched_fetch_user }} -- curl --proto '=https' --fail --silent --show-error \
+            --location --max-time 900 --max-filesize 600000000 {{ item.url | quote }} > "$f.new"
+        got=$(sha256sum "$f.new" | cut -c1-64)
+        [ "$got" = {{ item.sha256 }} ] || { : > "$f.new"; echo "checksum $got, pinned {{ item.sha256 }}" >&2; exit 1; }
+        mv -T "$f.new" "$f"
+        echo fetched
+      args:
+        executable: /bin/bash
+      loop: "{{ qemu_patched_sources }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: qemu_patched_fetch
+      changed_when: "'fetched' in qemu_patched_fetch.stdout"
+
+    # A throwaway account, no network, no capabilities, and no view of our data. The
+    # compilers are root-only on this host (hardening); this one job gets the group.
+    - name: Build it as a throwaway account with no network (about 5 minutes)
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --quiet
+          - --wait
+          - --pipe
+          - --collect
+          - --unit=lamware-qemu-build
+          - --property=DynamicUser=yes
+          - --property=SupplementaryGroups=root
+          - --property=StateDirectory=lamware-qemu-build
+          - --property=PrivateNetwork=yes
+          - --property=PrivateDevices=yes
+          - --property=PrivateTmp=yes
+          - --property=ProtectHome=yes
+          - --property=ProtectSystem=strict
+          - --property=InaccessiblePaths=-/opt
+          - --property=InaccessiblePaths=-/root
+          - --property=InaccessiblePaths=-/etc/lamware
+          - --property=InaccessiblePaths=-/etc/litellm
+          - --property=CapabilityBoundingSet=
+          - --property=NoNewPrivileges=yes
+          - --property=MemoryMax=20G
+          - --property=RuntimeMaxSec=5400
+          - "{{ qemu_patched_build_dir }}/build-qemu.sh"
+          - "{{ qemu_patched_build_dir }}"
+          - "{{ cape_hw_brand }}"
+          - "{{ cape_hw_bios_vendor }}"
+      register: qemu_patched_build
+      changed_when: true
+      failed_when: >-
+        qemu_patched_build.rc != 0
+        or ('version ' ~ qemu_patched_version) not in qemu_patched_build.stdout
+
+    - name: Look for running guests
+      ansible.builtin.command: virsh list --name
+      register: qemu_patched_guests
+      changed_when: false
+
+    - name: Refuse to replace the emulator under a running guest
+      ansible.builtin.assert:
+        that: qemu_patched_guests.stdout | trim | length == 0
+        fail_msg: "Running now: {{ qemu_patched_guests.stdout | trim }}. Deploy again when the guests are off."
+        quiet: true
+
+    # The way back: docs/RUNBOOK_QEMU.md. Not executable, so nothing runs it by mistake.
+    # Named by checksum: with one fixed name, a second deploy of a fix replaced the
+    # last good emulator with the broken one it was fixing (2026-12-31).
+    - name: Keep the emulator this replaces
+      ansible.builtin.copy:
+        src: "{{ qemu_patched_preserved_path }}"
+        dest: "{{ qemu_patched_build_dir }}/previous-{{ qemu_patched_installed.stat.checksum[:12] }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+      when: qemu_patched_installed.stat.exists
+
+    - name: Install the new emulator
+      ansible.builtin.copy:
+        src: /var/lib/private/lamware-qemu-build/out/qemu-system-x86_64
+        dest: "{{ qemu_patched_preserved_path }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Read the emulator that was installed
+      ansible.builtin.stat:
+        path: "{{ qemu_patched_preserved_path }}"
+        checksum_algorithm: sha256
+        follow: false
+      register: qemu_patched_new
+
+    - name: Record which recipe it came from
+      ansible.builtin.copy:
+        content: "{{ qemu_patched_recipe_id }} {{ qemu_patched_new.stat.checksum }}"
+        dest: "{{ qemu_patched_build_dir }}/installed"
+        owner: root
+        group: root
+        mode: "0644"
+
+  always:
+    - name: Remove the build tree and systemd's link to it
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: [/var/lib/private/lamware-qemu-build, /var/lib/lamware-qemu-build]
